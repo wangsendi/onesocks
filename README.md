@@ -166,7 +166,7 @@ Set `node_ip_preference: ipv4` or `ipv6` to prefer that address family when conn
 
 These are diagnostic checks, **not upload/download speed tests**. They use TCP and do not establish UDP availability.
 
-Batch probes and exports apply to **all filtered nodes**, including other pages. The shared concurrency limit defaults to 16; excess work waits in a cancellable queue. Results arrive as each node finishes, and a failed node does not stop the rest. Closing the batch request cancels its running and queued work. Results are saved to SQLite and cleared when a node's outbound configuration changes.
+Batch probes and exports apply to **all filtered nodes**, including other pages. The shared concurrency limit defaults to 16; excess work waits in a cancellable queue. Results arrive as each node finishes, and a failed node does not stop the rest. Closing the batch request cancels its running and queued work. Results are saved to SQLite keyed by node identity and persist across subscription updates: changing a node's outbound configuration does not clear its previous results, so numbers may reflect the configuration in effect when the probe ran. Removing a node from its subscription deletes its stored results.
 
 Use **补测 IP** to check only untested nodes and previous IP-check failures within the current filters. Its count includes other pages. Nodes with successful saved IP results are skipped, so adding a subscription does not require checking every node again.
 

@@ -314,27 +314,26 @@ func TestProbeCacheTracksOutboundIdentityAndRejectsStaleCompletion(t *testing.T)
 	}
 	_, err = m.Probe(context.Background(), id, "ip-check")
 	requireErrorCode(t, err, "conflict")
+	// Results are keyed by node identity: an outbound change during the
+	// refresh must not discard stored diagnostics or the in-flight probe.
 	feed.set(document(ssNode("first", 2001), ssNode("second", 1002)), http.StatusOK)
 	if _, err := m.Refresh(context.Background(), subID); err != nil {
 		t.Fatal(err)
 	}
-	if m.Nodes("").Items[0].IPCheck != nil {
-		t.Fatal("changed outbound retained old diagnostics")
+	stored, err := m.store.LoadDiagnostics(context.Background())
+	if err != nil || stored[id].IPCheck == nil {
+		t.Fatalf("changed outbound dropped stored diagnostics: %+v error=%v", stored[id], err)
 	}
-	// Even changing back to the same JSON must not resurrect the in-flight
-	// result from the previous configuration's lifetime.
 	feed.set(document(ssNode("first", 1001), ssNode("second", 1002)), http.StatusOK)
 	if _, err := m.Refresh(context.Background(), subID); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
-	requireErrorCode(t, <-done, "conflict")
-	if m.Nodes("").Items[0].IPCheck != nil {
-		t.Fatal("stale in-flight probe was attached to a newer node configuration")
+	if err := <-done; err != nil {
+		t.Fatalf("in-flight probe failed across refresh: %v", err)
 	}
-	stored, err := m.store.LoadDiagnostics(context.Background())
-	if err != nil || stored[id].IPCheck != nil {
-		t.Fatalf("stale in-flight probe was persisted: %+v error=%v", stored[id], err)
+	if m.Nodes("").Items[0].IPCheck == nil {
+		t.Fatal("in-flight probe result was not attached to the node")
 	}
 	block.Store(false)
 	if _, err := m.Probe(context.Background(), id, "ip-check"); err != nil {

@@ -21,20 +21,19 @@ const (
 )
 
 type nodeDiagnostics struct {
-	outbound json.RawMessage
 	latency  *domain.LatencyResult
 	ipCheck  *domain.IPCheckResult
 	running  map[string]bool
 }
 
-// Called with m.mu held when publishing a generation. Retaining the state
-// object also lets an in-flight probe recognize an unchanged node.
+// Called with m.mu held when publishing a generation. Diagnostic state is
+// keyed by node identity and persists across outbound changes.
 func (m *Manager) reconcileDiagnostics(nodes []domain.NodeInfo) {
 	next := make(map[string]*nodeDiagnostics, len(nodes))
 	for _, node := range nodes {
 		state := m.diagnostics[node.ID]
-		if state == nil || !domain.EqualOutbound(state.outbound, node.Outbound) {
-			state = &nodeDiagnostics{outbound: append(json.RawMessage(nil), node.Outbound...), running: make(map[string]bool)}
+		if state == nil {
+			state = &nodeDiagnostics{running: make(map[string]bool)}
 		}
 		next[node.ID] = state
 	}
@@ -103,15 +102,8 @@ func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, 
 	if current == nil {
 		return domain.NodeInfo{}, coded("not_found", "node was removed during the probe")
 	}
-	if current != state {
-		return domain.NodeInfo{}, coded("conflict", "node configuration changed during the probe; retry")
-	}
-	stored, err := m.store.RecordProbe(m.ctx, id, state.outbound, store.Diagnostics{Latency: latency, IPCheck: ipCheck})
-	if err != nil {
+	if _, err := m.store.RecordProbe(m.ctx, id, store.Diagnostics{Latency: latency, IPCheck: ipCheck}); err != nil {
 		return domain.NodeInfo{}, coded("storage_failed", "could not persist node probe: "+err.Error())
-	}
-	if !stored {
-		return domain.NodeInfo{}, coded("conflict", "node configuration changed during the probe; retry")
 	}
 	if kind == "latency" {
 		state.latency = latency
