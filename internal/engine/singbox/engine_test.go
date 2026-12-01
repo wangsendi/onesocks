@@ -375,6 +375,36 @@ func TestWireGuardEndpointNodes(t *testing.T) {
 	}
 }
 
+func TestWireGuardEndpointLocalAddressCollisions(t *testing.T) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := base64.StdEncoding.EncodeToString(key.Bytes())
+	public := base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+	port := freePort(t, true)
+	// Both profiles carry the WARP-assigned 172.16.0.2/32; the engine must
+	// resolve the collision instead of rejecting the instance.
+	profile := func(tag string) engine.Node {
+		outbound := fmt.Sprintf(`{"type":"wireguard","address":["172.16.0.2/32"],"private_key":%q,
+			"peers":[{"address":"127.0.0.1","port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"]}],"mtu":1280}`,
+			private, port, public)
+		parsed, err := parser.Parse([]byte(outbound))
+		if err != nil {
+			t.Fatalf("parse wireguard outbound: %v", err)
+		}
+		return engine.Node{ID: tag, Outbound: parsed.Nodes[0].Outbound}
+	}
+	client, err := New(context.Background(), []engine.Node{profile("warp-1"), profile("warp-2")})
+	if err != nil {
+		if strings.Contains(err.Error(), "with_gvisor") {
+			t.Skip("sing-box build does not include gVisor")
+		}
+		t.Fatalf("create engine with colliding wireguard endpoints: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+}
+
 func assertEcho(t *testing.T, client engine.Engine, id, address string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
