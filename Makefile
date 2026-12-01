@@ -1,6 +1,6 @@
 GO ?= go
 VERSION ?= dev
-TAGS ?= with_utls
+TAGS ?= with_utls,with_gvisor
 
 .PHONY: build run test race clean
 

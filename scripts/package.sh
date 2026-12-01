@@ -23,7 +23,7 @@ mkdir -p "$package/.github/assets"
 binary=onesocks
 [[ $target_os != windows ]] || binary=onesocks.exe
 CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" "${GO:-go}" build \
-  -tags with_utls -trimpath -ldflags "-s -w -X main.version=$version" \
+  -tags with_utls,with_gvisor -trimpath -ldflags "-s -w -X main.version=$version" \
   -o "$package/$binary" ./cmd/onesocks
 cp README.md README.zh-CN.md LICENSE "$package/"
 cp .github/assets/*.png "$package/.github/assets/"

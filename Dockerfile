@@ -11,7 +11,7 @@ ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
-    -tags with_utls -trimpath -ldflags "-s -w -X main.version=$VERSION" \
+    -tags with_utls,with_gvisor -trimpath -ldflags "-s -w -X main.version=$VERSION" \
     -o /out/onesocks ./cmd/onesocks
 
 FROM alpine:3.23

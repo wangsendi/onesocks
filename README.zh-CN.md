@@ -22,9 +22,11 @@ OneSocks 使用 Go 编写，内嵌 Web 管理界面和 sing-box 协议引擎，�
 - 使用 SQLite 保存订阅、节点及检测结果，重启后恢复。
 - 服务商提供信息时，显示订阅已用流量、剩余额度和到期时间。
 
-订阅支持 **Clash / Mihomo YAML、Surge 配置、sing-box JSON、V2Ray / Xray JSON、URI 列表、服务商代理列表和 Base64 编码的订阅**。支持的节点协议包括 **Shadowsocks、VLESS、VMess、Trojan、Hysteria2、AnyTLS、HTTP 和 SOCKS5**，以及相应协议的 TLS、Reality、WebSocket 和 gRPC 配置。直接将 HTTP(S) 订阅链接填入管理界面或现有订阅 API 即可，无需手动选择格式。
+订阅支持 **Clash / Mihomo YAML、Surge 配置、sing-box JSON、V2Ray / Xray JSON、URI 列表、服务商代理列表、WireGuard 配置和 Base64 编码的订阅**。支持的节点协议包括 **Shadowsocks、VLESS、VMess、Trojan、Hysteria2、AnyTLS、HTTP、SOCKS5 和 WireGuard**，以及相应协议的 TLS、Reality、WebSocket 和 gRPC 配置。直接将 HTTP(S) 订阅链接填入管理界面或现有订阅 API 即可，无需手动选择格式。
 
 服务商代理列表是每行一条的 `host:port:user:pass` 或 `host:port` 文本，按 HTTP CONNECT 代理导入，节点名默认为 `http-地址:端口`；支持方括号 IPv6 与含冒号的密码。SOCKS5 代理池请使用 `socks5://user:pass@host:port` 链接（可与代理列表混在同一订阅中），HTTP 代理也可用 `http(s)://` 链接导入。这类代理仅支持 TCP，不支持 UDP。
+
+WireGuard 节点按 sing-box endpoint 导入，用于 Cloudflare WARP：直接把 wgcf 生成的 `[Interface]` / `[Peer]` 配置文件作为订阅导入，节点名为 `warp`。WARP 的 reserved 字节通过 `[Interface]` 段的扩展键 `Reserved = 1,2,3` 或注释行 `# client_id: <base64>` 提供，缺失时导入成功但给出警告（WARP 服务端通常会拒绝无 reserved 的握手）。旧版 sing-box wireguard outbound 格式（`server` / `peer_public_key` / `local_address`）会自动转换为 endpoint 格式。构建需要 `with_gvisor` 标签（发布构建已包含）。
 
 Clash 导入覆盖上述协议，支持 TCP / WebSocket / gRPC、TLS / Reality、WebSocket early data 和 HTTP upgrade，以及 Shadowsocks 的 `obfs` / `v2ray-plugin` 插件。不支持的协议或选项会跳过并返回提示；没有有效节点时导入失败，刷新失败会保留之前的节点。不导入策略组、规则、DNS 设置、链式出站，也不递归拉取 `proxy-providers`。若配置只有 provider 引用，请直接添加 provider 的订阅 URL。
 
@@ -226,12 +228,12 @@ UDP 会话及目标连接空闲 2 分钟后回收。每个会话最多保留 128
 ```bash
 make test
 make race
-go vet -tags with_utls ./...
+go vet -tags with_utls,with_gvisor ./...
 make build VERSION=v0.2.0
 bash scripts/package.sh v0.2.0 linux amd64
 ```
 
-构建使用 `with_utls` 支持 uTLS 和 Reality。界面静态资源通过 `go:embed` 内嵌，修改后需要重新构建并重启。
+构建使用 `with_utls,with_gvisor` 支持 uTLS、Reality 和 WireGuard 网络栈。界面静态资源通过 `go:embed` 内嵌，修改后需要重新构建并重启。
 
 推送 `v*` 版本标签会触发[发布工作流](https://github.com/wangsendi/onesocks/blob/main/.github/workflows/release.yml)：运行测试、打包六个平台、生成 SHA-256 校验文件、上传多架构 GHCR 镜像并创建 GitHub Release。发布使用仓库自动提供的 `GITHUB_TOKEN`，权限为 `contents: write` 和 `packages: write`，无需单独配置镜像仓库密钥。首次创建 GHCR Package 后，仓库所有者可能需要在 Package 设置中将可见性改为 **Public**，才能匿名拉取镜像。
 
