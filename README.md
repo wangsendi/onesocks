@@ -22,9 +22,11 @@ OneSocks is a single Go binary with an embedded Web UI, a sing-box protocol engi
 - Search, filter, sort, paginate, and export nodes as CSV, SOCKS5 links, or JSON.
 - Keep subscriptions, nodes, and probe results across restarts in SQLite.
 
-Supported imports: **Clash / Mihomo YAML**, **Surge profiles**, **sing-box JSON**, **V2Ray / Xray JSON**, **URI lists**, **provider proxy lists**, and **Base64-encoded subscriptions**. Supported node protocols include **Shadowsocks, VLESS, VMess, Trojan, Hysteria2, AnyTLS, HTTP, and SOCKS5**, with TLS, Reality, WebSocket, and gRPC where applicable. Paste the HTTP(S) subscription URL into the Web UI or the existing subscription API—no format selection is needed.
+Supported imports: **Clash / Mihomo YAML**, **Surge profiles**, **sing-box JSON**, **V2Ray / Xray JSON**, **URI lists**, **provider proxy lists**, **WireGuard profiles**, and **Base64-encoded subscriptions**. Supported node protocols include **Shadowsocks, VLESS, VMess, Trojan, Hysteria2, AnyTLS, HTTP, SOCKS5, and WireGuard**, with TLS, Reality, WebSocket, and gRPC where applicable. Paste the HTTP(S) subscription URL into the Web UI or the existing subscription API—no format selection is needed.
 
 A provider proxy list is plain text with one `host:port:user:pass` or `host:port` entry per line, imported as HTTP CONNECT proxies with default node names like `http-address:port`; bracketed IPv6 hosts and passwords containing colons are supported. Import SOCKS5 pools as `socks5://user:pass@host:port` links (mixable with proxy lists in the same subscription); HTTP proxies also accept `http(s)://` links. These proxies carry TCP only, without UDP.
+
+WireGuard nodes import as sing-box endpoints, which is how Cloudflare WARP is used: import a wgcf-generated `[Interface]` / `[Peer]` profile directly as a subscription, and the node is named `warp`. WARP reserved bytes come from the `[Interface]` extension key `Reserved = 1,2,3` or the comment line `# client_id: <base64>`; a profile without them imports with a warning because WARP servers usually reject handshakes lacking reserved bytes. The pre-1.12 sing-box wireguard outbound schema (`server` / `peer_public_key` / `local_address`) is converted to the endpoint schema automatically. Builds require the `with_gvisor` tag (release builds include it).
 
 Clash imports cover the protocols above, TCP / WebSocket / gRPC transports, TLS / Reality, WebSocket early data and HTTP upgrade, and the `obfs` / `v2ray-plugin` Shadowsocks plugins. Unsupported protocols or options are skipped with warnings; if no valid nodes remain, the import fails and a refresh preserves the previous nodes. Proxy groups, rules, DNS settings, chained outbounds, and nested `proxy-providers` are not imported. For a configuration containing only provider references, add the provider’s subscription URL directly.
 
@@ -226,12 +228,12 @@ UDP associations and destination connections expire after 2 minutes of inactivit
 ```bash
 make test
 make race
-go vet -tags with_utls ./...
+go vet -tags with_utls,with_gvisor ./...
 make build VERSION=v0.2.0
 bash scripts/package.sh v0.2.0 linux amd64
 ```
 
-Builds use `with_utls` for uTLS and Reality. UI assets are embedded using `go:embed`; rebuild and restart after changing them.
+Builds use `with_utls,with_gvisor` for uTLS, Reality and the WireGuard netstack. UI assets are embedded using `go:embed`; rebuild and restart after changing them.
 
 Pushing a `v*` version tag runs the [release workflow](https://github.com/wangsendi/onesocks/blob/main/.github/workflows/release.yml): tests, six platform archives, SHA-256 checksums, multi-architecture GHCR images, and a GitHub Release. Publishing uses the repository's automatic `GITHUB_TOKEN` with `contents: write` and `packages: write`; no separate registry secret is needed. For a newly created GHCR package, the repository owner may need to set its visibility to **Public** in package settings to allow anonymous pulls.
 

@@ -30,6 +30,7 @@ import (
 	"github.com/sagernet/sing-box/protocol/trojan"
 	"github.com/sagernet/sing-box/protocol/vless"
 	"github.com/sagernet/sing-box/protocol/vmess"
+	"github.com/sagernet/sing-box/protocol/wireguard"
 	"github.com/sagernet/sing/common"
 	boxjson "github.com/sagernet/sing/common/json"
 	M "github.com/sagernet/sing/common/metadata"
@@ -58,9 +59,13 @@ func Context(ctx context.Context) context.Context {
 	vmess.RegisterOutbound(out)
 	hysteria2.RegisterOutbound(out)
 	anytls.RegisterOutbound(out)
+	endpoints := endpoint.NewRegistry()
+	// WireGuard is endpoint-only since sing-box 1.12; the outbound manager
+	// resolves endpoint tags through the same lookup as protocol outbounds.
+	wireguard.RegisterEndpoint(endpoints)
 	dnsRegistry := dns.NewTransportRegistry()
 	local.RegisterTransport(dnsRegistry)
-	return box.Context(ctx, in, out, endpoint.NewRegistry(), dnsRegistry, boxservice.NewRegistry(), certificate.NewRegistry())
+	return box.Context(ctx, in, out, endpoints, dnsRegistry, boxservice.NewRegistry(), certificate.NewRegistry())
 }
 
 type Engine struct {
@@ -97,6 +102,7 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 	}
 	ctx = Context(ctx)
 	rawOutbounds := make([]json.RawMessage, 0, len(nodes))
+	var rawEndpoints []json.RawMessage
 	halfClose := make(map[string]bool, len(nodes))
 	for _, node := range nodes {
 		var fields map[string]json.RawMessage
@@ -127,6 +133,12 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 		if err != nil {
 			return nil, err
 		}
+		if protocol == "wireguard" {
+			// sing-box 1.12 moved WireGuard to the endpoints array; peer and
+			// address fields keep their endpoint schema.
+			rawEndpoints = append(rawEndpoints, b)
+			continue
+		}
 		rawOutbounds = append(rawOutbounds, b)
 	}
 	// Bootstrap DNS is explicit; final destinations remain domain addresses and
@@ -143,6 +155,9 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 		"dns":       map[string]any{"servers": []any{bootstrap}},
 		"route":     route,
 		"outbounds": rawOutbounds,
+	}
+	if len(rawEndpoints) > 0 {
+		raw["endpoints"] = rawEndpoints
 	}
 	data, err := json.Marshal(raw)
 	if err != nil {

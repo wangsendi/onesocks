@@ -16,7 +16,7 @@ import (
 	"github.com/sagernet/sing-box/transport/sip003"
 )
 
-var supported = map[string]bool{"shadowsocks": true, "vless": true, "trojan": true, "vmess": true, "hysteria2": true, "anytls": true, "http": true, "socks": true}
+var supported = map[string]bool{"shadowsocks": true, "vless": true, "trojan": true, "vmess": true, "hysteria2": true, "anytls": true, "http": true, "socks": true, "wireguard": true}
 
 // Parse accepts URI lists (proxy protocols plus http/https/socks5 links),
 // provider proxy lists (host:port:user:pass), sing-box/V2Ray JSON, Clash YAML
@@ -42,6 +42,11 @@ func Parse(data []byte) (domain.ParseResult, error) {
 			continue
 		}
 		if first && !hasURIScheme(line) {
+			// WireGuard profiles are checked before the Surge detector, which
+			// claims every bracketed section header.
+			if strings.HasPrefix(line, "[Interface]") {
+				return parseWireGuardConf(data)
+			}
 			if isSurge(line) {
 				return parseSurge(data)
 			}
@@ -104,6 +109,11 @@ func makeNode(name string, obj map[string]any) (domain.NodeSpec, error) {
 	typ := text(obj["type"])
 	if !supported[typ] {
 		return zero, errors.New("unsupported outbound protocol")
+	}
+	if typ == "wireguard" {
+		if err := normalizeWireGuard(obj); err != nil {
+			return zero, err
+		}
 	}
 	if text(obj["detour"]) != "" {
 		return zero, errors.New("chained outbounds cannot be imported independently")

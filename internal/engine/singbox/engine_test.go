@@ -3,6 +3,7 @@ package singbox
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ecdh"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -334,6 +335,43 @@ func TestRealHTTPAndSOCKSProxies(t *testing.T) {
 			_, targetPort, _ := net.SplitHostPort(target)
 			assertEcho(t, client, "node", net.JoinHostPort("localhost", targetPort))
 		})
+	}
+}
+
+func TestWireGuardEndpointNodes(t *testing.T) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := base64.StdEncoding.EncodeToString(key.Bytes())
+	public := base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+	// The endpoint-schema outbound is what the parser produces for wgcf
+	// profiles; the peer points at a closed loopback port.
+	port := freePort(t, true)
+	outbound := fmt.Sprintf(`{"type":"wireguard","address":["172.16.0.2/32"],"private_key":%q,
+		"peers":[{"address":"127.0.0.1","port":%d,"public_key":%q,"allowed_ips":["0.0.0.0/0","::/0"],"reserved":[1,2,3]}],"mtu":1280}`,
+		private, port, public)
+	parsed, err := parser.Parse([]byte(outbound))
+	if err != nil || len(parsed.Nodes) != 1 {
+		t.Fatalf("parse wireguard outbound: %v (%v)", err, parsed.Warnings)
+	}
+	client, err := New(context.Background(), []engine.Node{{ID: "warp", Outbound: parsed.Nodes[0].Outbound}})
+	if err != nil {
+		// WireGuard requires the gVisor netstack; plain builds skip this test.
+		if strings.Contains(err.Error(), "with_gvisor") {
+			t.Skip("sing-box build does not include gVisor")
+		}
+		t.Fatalf("create engine with wireguard endpoint: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	_, dialErr := client.DialContext(ctx, "warp", "tcp", "127.0.0.1:1")
+	cancel()
+	if dialErr == nil {
+		t.Fatal("dial unexpectedly succeeded against a closed port")
+	}
+	if strings.Contains(dialErr.Error(), "node not found") {
+		t.Fatalf("wireguard endpoint was not registered in the outbound manager: %v", dialErr)
 	}
 }
 
