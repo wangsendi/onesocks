@@ -306,6 +306,37 @@ func TestRealShadowsocksCloseWritePreservesResponse(t *testing.T) {
 	}
 }
 
+func TestRealHTTPAndSOCKSProxies(t *testing.T) {
+	for _, protocol := range []string{"http", "socks"} {
+		t.Run(protocol, func(t *testing.T) {
+			port := freePort(t, false)
+			startProxy(t, map[string]any{
+				"type": protocol, "tag": "proxy", "listen": "127.0.0.1", "listen_port": port,
+				"users": []any{map[string]any{"username": "integration-user", "password": "integration-secret"}},
+			})
+			var document []byte
+			if protocol == "http" {
+				document = fmt.Appendf(nil, "# provider export\n127.0.0.1:%d:integration-user:integration-secret\n", port)
+			} else {
+				document = fmt.Appendf(nil, "socks5://integration-user:integration-secret@127.0.0.1:%d#SOCKS\n", port)
+			}
+			parsed, err := parser.Parse(document)
+			if err != nil || len(parsed.Nodes) != 1 {
+				t.Fatalf("parse proxy document: %v, warnings=%v", err, parsed.Warnings)
+			}
+			client, err := New(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}})
+			if err != nil {
+				t.Fatalf("create outbound: %v", err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			target, _ := echoTarget(t, "tcp", "127.0.0.1:0", "")
+			assertEcho(t, client, "node", target)
+			_, targetPort, _ := net.SplitHostPort(target)
+			assertEcho(t, client, "node", net.JoinHostPort("localhost", targetPort))
+		})
+	}
+}
+
 func assertEcho(t *testing.T, client engine.Engine, id, address string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

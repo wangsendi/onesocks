@@ -22,7 +22,9 @@ OneSocks 使用 Go 编写，内嵌 Web 管理界面和 sing-box 协议引擎，�
 - 使用 SQLite 保存订阅、节点及检测结果，重启后恢复。
 - 服务商提供信息时，显示订阅已用流量、剩余额度和到期时间。
 
-订阅支持 **Clash / Mihomo YAML、Surge 配置、sing-box JSON、V2Ray / Xray JSON、URI 列表和 Base64 编码的订阅**。支持的节点协议包括 **Shadowsocks、VLESS、VMess、Trojan、Hysteria2 和 AnyTLS**，以及相应协议的 TLS、Reality、WebSocket 和 gRPC 配置。直接将 HTTP(S) 订阅链接填入管理界面或现有订阅 API 即可，无需手动选择格式。
+订阅支持 **Clash / Mihomo YAML、Surge 配置、sing-box JSON、V2Ray / Xray JSON、URI 列表、服务商代理列表和 Base64 编码的订阅**。支持的节点协议包括 **Shadowsocks、VLESS、VMess、Trojan、Hysteria2、AnyTLS、HTTP 和 SOCKS5**，以及相应协议的 TLS、Reality、WebSocket 和 gRPC 配置。直接将 HTTP(S) 订阅链接填入管理界面或现有订阅 API 即可，无需手动选择格式。
+
+服务商代理列表是每行一条的 `host:port:user:pass` 或 `host:port` 文本，按 HTTP CONNECT 代理导入，节点名默认为 `http-地址:端口`；支持方括号 IPv6 与含冒号的密码。SOCKS5 代理池请使用 `socks5://user:pass@host:port` 链接（可与代理列表混在同一订阅中），HTTP 代理也可用 `http(s)://` 链接导入。这类代理仅支持 TCP，不支持 UDP。
 
 Clash 导入覆盖上述协议，支持 TCP / WebSocket / gRPC、TLS / Reality、WebSocket early data 和 HTTP upgrade，以及 Shadowsocks 的 `obfs` / `v2ray-plugin` 插件。不支持的协议或选项会跳过并返回提示；没有有效节点时导入失败，刷新失败会保留之前的节点。不导入策略组、规则、DNS 设置、链式出站，也不递归拉取 `proxy-providers`。若配置只有 provider 引用，请直接添加 provider 的订阅 URL。
 

@@ -22,7 +22,9 @@ OneSocks is a single Go binary with an embedded Web UI, a sing-box protocol engi
 - Search, filter, sort, paginate, and export nodes as CSV, SOCKS5 links, or JSON.
 - Keep subscriptions, nodes, and probe results across restarts in SQLite.
 
-Supported imports: **Clash / Mihomo YAML**, **Surge profiles**, **sing-box JSON**, **V2Ray / Xray JSON**, **URI lists**, and **Base64-encoded subscriptions**. Supported node protocols include **Shadowsocks, VLESS, VMess, Trojan, Hysteria2, and AnyTLS**, with TLS, Reality, WebSocket, and gRPC where applicable. Paste the HTTP(S) subscription URL into the Web UI or the existing subscription API—no format selection is needed.
+Supported imports: **Clash / Mihomo YAML**, **Surge profiles**, **sing-box JSON**, **V2Ray / Xray JSON**, **URI lists**, **provider proxy lists**, and **Base64-encoded subscriptions**. Supported node protocols include **Shadowsocks, VLESS, VMess, Trojan, Hysteria2, AnyTLS, HTTP, and SOCKS5**, with TLS, Reality, WebSocket, and gRPC where applicable. Paste the HTTP(S) subscription URL into the Web UI or the existing subscription API—no format selection is needed.
+
+A provider proxy list is plain text with one `host:port:user:pass` or `host:port` entry per line, imported as HTTP CONNECT proxies with default node names like `http-address:port`; bracketed IPv6 hosts and passwords containing colons are supported. Import SOCKS5 pools as `socks5://user:pass@host:port` links (mixable with proxy lists in the same subscription); HTTP proxies also accept `http(s)://` links. These proxies carry TCP only, without UDP.
 
 Clash imports cover the protocols above, TCP / WebSocket / gRPC transports, TLS / Reality, WebSocket early data and HTTP upgrade, and the `obfs` / `v2ray-plugin` Shadowsocks plugins. Unsupported protocols or options are skipped with warnings; if no valid nodes remain, the import fails and a refresh preserves the previous nodes. Proxy groups, rules, DNS settings, chained outbounds, and nested `proxy-providers` are not imported. For a configuration containing only provider references, add the provider’s subscription URL directly.
 
