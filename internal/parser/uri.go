@@ -23,6 +23,10 @@ func parseURI(raw string) (domain.NodeSpec, error) {
 	if err != nil {
 		return domain.NodeSpec{}, errors.New("invalid node URI")
 	}
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks":
+		return proxyURI(u)
+	}
 	typ := u.Scheme
 	if typ == "hy2" {
 		typ = "hysteria2"
@@ -106,6 +110,54 @@ func parseURI(raw string) (domain.NodeSpec, error) {
 	}
 	if typ == "hysteria2" && (q.Get("obfs") != "" || q.Get("obfs-password") != "") {
 		obj["obfs"] = map[string]any{"type": q.Get("obfs"), "password": q.Get("obfs-password")}
+	}
+	return makeNode(cmp.Or(u.Fragment, q.Get("remarks"), q.Get("name")), obj)
+}
+
+// proxyURI imports plain proxy share links: http(s)://user:pass@host:port and
+// socks5://user:pass@host:port. Unlike proxy-protocol URIs these carry no TLS
+// or transport extension beyond optional HTTPS settings.
+func proxyURI(u *url.URL) (domain.NodeSpec, error) {
+	if u.Path != "" && u.Path != "/" {
+		return domain.NodeSpec{}, errors.New("unexpected URI path")
+	}
+	port := map[string]int{"http": 80, "https": 443, "socks5": 1080, "socks": 1080}[u.Scheme]
+	if u.Port() != "" {
+		value, err := strconv.Atoi(u.Port())
+		if err != nil || value < 1 || value > 65535 {
+			return domain.NodeSpec{}, errors.New("invalid server port")
+		}
+		port = value
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return domain.NodeSpec{}, errors.New("invalid URI parameters")
+	}
+	obj := map[string]any{"server": u.Hostname(), "server_port": port}
+	if u.Scheme == "socks5" || u.Scheme == "socks" {
+		obj["type"], obj["version"] = "socks", "5"
+	} else {
+		obj["type"] = "http"
+	}
+	if u.User != nil {
+		obj["username"] = u.User.Username()
+		if password, ok := u.User.Password(); ok {
+			obj["password"] = password
+		}
+	}
+	if u.Scheme == "https" {
+		tls := map[string]any{"enabled": true}
+		if sni := cmp.Or(q.Get("sni"), q.Get("serverName")); sni != "" {
+			tls["server_name"] = sni
+		}
+		if insecure := cmp.Or(q.Get("allowInsecure"), q.Get("insecure")); insecure != "" {
+			enabled, err := strconv.ParseBool(insecure)
+			if err != nil {
+				return domain.NodeSpec{}, errors.New("invalid insecure TLS option")
+			}
+			tls["insecure"] = enabled
+		}
+		obj["tls"] = tls
 	}
 	return makeNode(cmp.Or(u.Fragment, q.Get("remarks"), q.Get("name")), obj)
 }

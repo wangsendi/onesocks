@@ -16,10 +16,11 @@ import (
 	"github.com/sagernet/sing-box/transport/sip003"
 )
 
-var supported = map[string]bool{"shadowsocks": true, "vless": true, "trojan": true, "vmess": true, "hysteria2": true, "anytls": true}
+var supported = map[string]bool{"shadowsocks": true, "vless": true, "trojan": true, "vmess": true, "hysteria2": true, "anytls": true, "http": true, "socks": true}
 
-// Parse accepts URI lists, sing-box/V2Ray JSON, Clash YAML and Surge profiles,
-// optionally base64 encoded.
+// Parse accepts URI lists (proxy protocols plus http/https/socks5 links),
+// provider proxy lists (host:port:user:pass), sing-box/V2Ray JSON, Clash YAML
+// and Surge profiles, optionally base64 encoded.
 // Diagnostics deliberately never include URI credentials or source documents.
 func Parse(data []byte) (domain.ParseResult, error) {
 	var result domain.ParseResult
@@ -43,6 +44,9 @@ func Parse(data []byte) (domain.ParseResult, error) {
 		if first && !hasURIScheme(line) {
 			if isSurge(line) {
 				return parseSurge(data)
+			}
+			if looksLikeProxyList(line) {
+				return parseProxyList(data)
 			}
 			return parseClash(data)
 		}
