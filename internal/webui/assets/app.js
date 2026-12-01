@@ -131,10 +131,8 @@ async function loadData() {
     const previous = new Map(state.nodes.map((node) => [node.id, node]));
     state.nodes = (nodes.items || []).map((node) => {
       const old = previous.get(node.id);
-      if (old && sameOutbound(old.outbound, node.outbound)) {
-        for (const key of ["latency", "ip_check"]) {
-          if (old[key] && (!node[key] || Date.parse(old[key].checked_at) > Date.parse(node[key].checked_at))) node[key] = old[key];
-        }
+      for (const key of ["latency", "ip_check"]) {
+        if (old?.[key] && (!node[key] || Date.parse(old[key].checked_at) > Date.parse(node[key].checked_at))) node[key] = old[key];
       }
       return node;
     });
@@ -280,14 +278,6 @@ function countryName(info) {
 }
 
 function scoreText(data) { return typeof data?.score === "number" ? String(data.score) : "—"; }
-
-function sameOutbound(a, b) {
-  const serialize = (value) => JSON.stringify(value, (_, item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-    return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
-  });
-  return serialize(a) === serialize(b);
-}
 
 function probeStatus(id, kind) {
   return probes.has(id + ":" + kind) ? "检测中…" : "";
@@ -591,7 +581,6 @@ function applyProbeResult(id, kind, result) {
   if (!node) return false;
   const field = kind === "latency" ? "latency" : "ip_check";
   if (result?.id !== id || !result[field]?.checked_at) throw new Error("检测接口未返回结果");
-  if (!sameOutbound(node.outbound, result.outbound)) throw new Error("节点配置已更新");
   const detail = result[field];
   if (!detail.error && (kind === "ip-check" ? !detail.data?.ip_info?.ip : detail.milliseconds == null)) throw new Error("检测接口未返回结果");
   node[field] = detail;

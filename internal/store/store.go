@@ -194,47 +194,35 @@ func (s *Store) Put(ctx context.Context, generation uint64, sub Subscription) er
 }
 
 func putNodes(ctx context.Context, tx *sql.Tx, subscriptionID string, nodes []domain.NodeSpec) error {
-	rows, err := tx.QueryContext(ctx, "SELECT name, outbound_json FROM nodes WHERE subscription_id = ?", subscriptionID)
-	if err != nil {
-		return err
-	}
-	existing := make(map[string]json.RawMessage)
-	for rows.Next() {
-		var name string
-		var outbound []byte
-		if err := rows.Scan(&name, &outbound); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		existing[name] = outbound
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return err
-	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO nodes (id, subscription_id, name, outbound_json) VALUES (?, ?, ?, ?)
-		ON CONFLICT(subscription_id, name) DO UPDATE SET
-		latency_json = CASE WHEN ? THEN nodes.latency_json END,
-		ip_check_json = CASE WHEN ? THEN nodes.ip_check_json END,
-		outbound_json = excluded.outbound_json`)
+		ON CONFLICT(subscription_id, name) DO UPDATE SET outbound_json = excluded.outbound_json`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, node := range domain.UniqueNodes(nodes) {
-		preserve := domain.EqualOutbound(existing[node.Name], node.Outbound)
-		if _, err := stmt.ExecContext(ctx, domain.NodeID(subscriptionID, node.Name), subscriptionID, node.Name, string(node.Outbound), preserve, preserve); err != nil {
+		// Probe results are keyed by node identity and intentionally survive
+		// outbound changes: providers rotate entry servers while exits stay
+		// put, and re-proving every node after each refresh is too costly.
+		if _, err := stmt.ExecContext(ctx, domain.NodeID(subscriptionID, node.Name), subscriptionID, node.Name, string(node.Outbound)); err != nil {
 			return err
 		}
-		delete(existing, node.Name)
 	}
-	for name := range existing {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM nodes WHERE subscription_id = ? AND name = ?", subscriptionID, name); err != nil {
+	for _, node := range uniqueNames(nodes) {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM nodes WHERE subscription_id = ? AND name = ?", subscriptionID, node); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func uniqueNames(nodes []domain.NodeSpec) []string {
+	kept := domain.UniqueNodes(nodes)
+	names := make([]string, 0, len(kept))
+	for _, node := range kept {
+		names = append(names, node.Name)
+	}
+	return names
 }
 
 func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, error) {
@@ -266,9 +254,9 @@ func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, er
 	return results, rows.Err()
 }
 
-// RecordProbe updates only the supplied result and only while the persisted
-// node still has the configuration used by the probe.
-func (s *Store) RecordProbe(ctx context.Context, id string, outbound json.RawMessage, result Diagnostics) (bool, error) {
+// RecordProbe updates the supplied result for an existing node. Results are
+// keyed by node identity and are written regardless of outbound changes.
+func (s *Store) RecordProbe(ctx context.Context, id string, result Diagnostics) (bool, error) {
 	var latency, ipCheck any
 	if result.Latency != nil {
 		data, err := json.Marshal(result.Latency)
@@ -289,19 +277,16 @@ func (s *Store) RecordProbe(ctx context.Context, id string, outbound json.RawMes
 		return false, err
 	}
 	defer tx.Rollback()
-	var current []byte
-	if err := tx.QueryRowContext(ctx, "SELECT outbound_json FROM nodes WHERE id = ?", id).Scan(&current); err != nil {
-		if err == sql.ErrNoRows {
-			return false, nil
-		}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ?)", id).Scan(&exists); err != nil {
 		return false, err
 	}
-	if !domain.EqualOutbound(current, outbound) {
+	if !exists {
 		return false, nil
 	}
 	updated, err := tx.ExecContext(ctx, `UPDATE nodes SET
 		latency_json = COALESCE(?, latency_json), ip_check_json = COALESCE(?, ip_check_json)
-		WHERE id = ? AND outbound_json = ?`, latency, ipCheck, id, string(current))
+		WHERE id = ?`, latency, ipCheck, id)
 	if err != nil {
 		return false, err
 	}
