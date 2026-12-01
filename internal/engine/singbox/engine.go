@@ -104,6 +104,11 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 	rawOutbounds := make([]json.RawMessage, 0, len(nodes))
 	var rawEndpoints []json.RawMessage
 	halfClose := make(map[string]bool, len(nodes))
+	// WireGuard devices sharing one instance cannot repeat a local address;
+	// every WARP registration receives the same 172.16.0.2, so collisions are
+	// resolved with sequential slots in that subnet.
+	seenLocal := map[string]bool{}
+	nextSlot := 3
 	for _, node := range nodes {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(node.Outbound, &fields); err != nil {
@@ -129,15 +134,60 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 			value, _ := json.Marshal(opts.OutboundInterface)
 			fields["bind_interface"] = value
 		}
+		if protocol == "wireguard" {
+			var endpoint map[string]any
+			if err := json.Unmarshal(node.Outbound, &endpoint); err != nil {
+				return nil, fmt.Errorf("invalid outbound JSON")
+			}
+			endpoint["tag"] = node.ID
+			if opts.NodeIPPreference == "ipv4" || opts.NodeIPPreference == "ipv6" {
+				value, _ := json.Marshal(domainResolver)
+				endpoint["domain_resolver"] = value
+				delete(endpoint, "domain_strategy")
+			}
+			if opts.OutboundInterface != "" {
+				value, _ := json.Marshal(opts.OutboundInterface)
+				endpoint["bind_interface"] = value
+			}
+			addresses, _ := endpoint["address"].([]any)
+			unique := make([]any, 0, len(addresses))
+			for _, entry := range addresses {
+				text, _ := entry.(string)
+				ip, _, err := net.ParseCIDR(text)
+				if err != nil {
+					unique = append(unique, text)
+					continue
+				}
+				family, key := "6", "6/"+ip.String()
+				if ip.To4() != nil {
+					family, key = "4", "4/"+ip.String()
+				}
+				if !seenLocal[key] {
+					seenLocal[key] = true
+					unique = append(unique, text)
+					continue
+				}
+				if family == "4" {
+					if nextSlot > 254 {
+						return nil, fmt.Errorf("wireguard endpoints exceed the colliding local address slots")
+					}
+					unique = append(unique, fmt.Sprintf("172.16.%d.2/32", nextSlot))
+					nextSlot++
+				}
+				// Duplicate IPv6 local addresses are dropped; an IPv4-only
+				// tunnel still carries IPv4 destinations through the peer NAT.
+			}
+			endpoint["address"] = unique
+			b, err := json.Marshal(endpoint)
+			if err != nil {
+				return nil, err
+			}
+			rawEndpoints = append(rawEndpoints, b)
+			continue
+		}
 		b, err := json.Marshal(fields)
 		if err != nil {
 			return nil, err
-		}
-		if protocol == "wireguard" {
-			// sing-box 1.12 moved WireGuard to the endpoints array; peer and
-			// address fields keep their endpoint schema.
-			rawEndpoints = append(rawEndpoints, b)
-			continue
 		}
 		rawOutbounds = append(rawOutbounds, b)
 	}
