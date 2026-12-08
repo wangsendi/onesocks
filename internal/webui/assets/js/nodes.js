@@ -88,11 +88,26 @@ function renderNodeMetrics(row, node) {
   }
 }
 
+// Probe feeds report one result at a time; coalescing their refreshes into a
+// single trailing render keeps a several-hundred-node batch from re-rendering
+// the table and rebuilding the filter options per result. Dirty IDs make sure
+// an open diagnostics dialog still sees its own update after coalescing.
+const probeDirty = new Set();
+let probeRenderTimer;
+
 export function updateProbeNode(id) {
-  renderFilter();
-  renderNodes(false);
-  const node = state.nodes.find((item) => item.id === id);
-  if (node && state.detailID === id) renderDiagnostics(node);
+  probeDirty.add(id);
+  clearTimeout(probeRenderTimer);
+  probeRenderTimer = setTimeout(() => {
+    probeRenderTimer = 0;
+    renderFilter();
+    renderNodes(false);
+    if (probeDirty.has(state.detailID)) {
+      const node = state.nodes.find((item) => item.id === state.detailID);
+      if (node) renderDiagnostics(node);
+    }
+    probeDirty.clear();
+  }, 200);
 }
 
 export function renderNodes(updateDetails = true) {
