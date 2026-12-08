@@ -85,6 +85,9 @@ export interface SubscriptionsRefreshRequest {
 export interface SubscriptionsRefreshResult {
   subscriptions: SubscriptionInfo[];
   errors: string[];
+  // Per-subscription refresh hints ("name: message"), e.g. manual imports
+  // explaining that their content never changes on refresh.
+  warnings?: string[];
 }
 
 export interface SubscriptionsDeleteRequest {

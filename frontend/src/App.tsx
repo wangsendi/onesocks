@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import BootPanel from "./components/BootPanel";
 import ConnectionModal from "./components/ConnectionModal";
 import DeleteModal from "./components/DeleteModal";
+import ImportModal from "./components/ImportModal";
 import LoginPanel from "./components/LoginPanel";
 import NoticeHost from "./components/NoticeHost";
 import Shell from "./components/Shell";
@@ -38,6 +39,7 @@ export default function Root() {
       <SubscriptionModal />
       <DeleteModal />
       <WarpModal />
+      <ImportModal />
       <ConnectionModal />
     </>
   );

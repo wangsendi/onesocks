@@ -2,7 +2,7 @@ import { t } from "./i18n";
 import { useStore } from "./store";
 import type { Filters, StoreState } from "./store";
 import type { NodeInfo } from "./types";
-import { connectionValues, countryName, ipReport, nodeLatency, nodeScore, probeState, sourceName } from "./utils";
+import { connectionValues, countryName, ipReport, isManualImport, nodeLatency, nodeScore, probeState, sourceName } from "./utils";
 
 export function filteredNodes(state: StoreState): NodeInfo[] {
   const f = state.filters;
@@ -83,7 +83,9 @@ export async function exportNodes(format: "csv" | "txt" | "json") {
       return {
         ...node,
         subscription_name: sourceName(state, node.subscription_id),
-        subscription_url: subscription?.url || "",
+        // Manual imports have no fetch source; exporting their "manual:<id>"
+        // pseudo URL would only confuse the file's consumers.
+        subscription_url: subscription && !isManualImport(subscription.url) ? subscription.url : "",
         socks5: connectionValues(node, state.socksAddress, state.socksPassword, state.config?.socks_password).link,
       };
     });

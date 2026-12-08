@@ -4,6 +4,7 @@ import { useState } from "react";
 import { t } from "../i18n";
 import { useStore } from "../store";
 import type { SubscriptionInfo } from "../types";
+import { isManualImport } from "../utils";
 import {
   BatchBar,
   ListCard,
@@ -74,11 +75,22 @@ export default function SubscriptionsPage() {
       key: "url",
       width: 260,
       ellipsis: true,
-      render: (_, subscription) => (
-        <Typography.Text code ellipsis={{ tooltip: subscription.url }} style={{ maxWidth: "100%", fontSize: 12 }}>
-          {subscription.url}
-        </Typography.Text>
-      ),
+      render: (_, subscription) => {
+        // Manual imports carry a "manual:<id>" pseudo URL that means nothing to
+        // the user; the localized label replaces it, tooltip included.
+        if (isManualImport(subscription.url)) {
+          return (
+            <Typography.Text type="secondary" ellipsis={{ tooltip: t("sub.manualImport") }} style={{ maxWidth: "100%" }}>
+              {t("sub.manualImport")}
+            </Typography.Text>
+          );
+        }
+        return (
+          <Typography.Text code ellipsis={{ tooltip: subscription.url }} style={{ maxWidth: "100%", fontSize: 12 }}>
+            {subscription.url}
+          </Typography.Text>
+        );
+      },
     },
     { title: t("sub.col.count"), key: "count", width: 64, align: "right", ellipsis: true, render: (_, subscription) => subscription.node_count },
     {
@@ -130,6 +142,9 @@ export default function SubscriptionsPage() {
           <>
             <Button disabled={state.busy} onClick={() => useStore.getState().openWarpForm()}>
               {t("sub.addWarp")}
+            </Button>
+            <Button disabled={state.busy} onClick={() => useStore.getState().openImportForm()}>
+              {t("import.button")}
             </Button>
             <Button type="primary" disabled={state.busy} onClick={() => useStore.getState().openSubscriptionForm()}>
               {t("sub.add")}

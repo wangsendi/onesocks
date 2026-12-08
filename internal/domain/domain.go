@@ -133,10 +133,13 @@ type MutationResult struct {
 // SubscriptionBatch reports a bulk refresh. Every requested subscription that
 // existed when the batch reached it is listed with its state after the
 // attempt; Errors carries one "id: message" entry per failed refresh and is
-// omitted when every refresh succeeded.
+// omitted when every refresh succeeded. Warnings collects the per-subscription
+// refresh hints (manual imports explain their no-op there) prefixed with the
+// subscription name, and is omitted when empty.
 type SubscriptionBatch struct {
 	Subscriptions []SubscriptionInfo `json:"subscriptions"`
 	Errors        []string           `json:"errors,omitempty"`
+	Warnings      []string           `json:"warnings,omitempty"`
 }
 
 type Status struct {

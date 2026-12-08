@@ -21,6 +21,7 @@ type Service interface {
 	RefreshSubscriptions(context.Context, []string) (domain.SubscriptionBatch, error)
 	DeleteSubscriptions(context.Context, []string) (int, error)
 	Create(context.Context, domain.SubscriptionInput) (domain.MutationResult, error)
+	ImportContent(context.Context, string, string) (domain.MutationResult, error)
 	Update(context.Context, string, domain.SubscriptionPatch) (domain.MutationResult, error)
 	Refresh(context.Context, string) (domain.MutationResult, error)
 	Delete(context.Context, string) error
@@ -68,6 +69,7 @@ func New(service Service, cfg config.Config) http.Handler {
 		}{items})
 	})
 	router.POST("/api/subscriptions", h.create)
+	router.POST("/api/subscriptions/import", h.importContent)
 	router.POST("/api/subscriptions/refresh", h.refreshBatch)
 	router.POST("/api/subscriptions/delete", h.deleteBatch)
 	router.POST("/api/nodes/enabled", h.setNodesEnabled)
@@ -106,6 +108,31 @@ func (h *handler) create(c *gin.Context) {
 	result, err := h.service.Create(c.Request.Context(), input)
 	if err == nil {
 		c.Header("Location", "/api/subscriptions/"+result.Subscription.ID)
+	}
+	respond(c, http.StatusCreated, result, err)
+}
+
+// importContent stores pasted node content as a manual subscription. Content
+// that parses to zero nodes is a client-side input problem, so unlike the
+// fetched-subscription path (where a bad upstream is 422) it reports 400 with
+// the parser diagnostics for the dialog to render.
+func (h *handler) importContent(c *gin.Context) {
+	var input struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	result, err := h.service.ImportContent(c.Request.Context(), input.Name, input.Content)
+	if err == nil {
+		c.Header("Location", "/api/subscriptions/"+result.Subscription.ID)
+	} else {
+		var e *domain.Error
+		if errors.As(err, &e) && e.Code == "parse_failed" {
+			writeError(c, http.StatusBadRequest, e.Code, e.Message)
+			return
+		}
 	}
 	respond(c, http.StatusCreated, result, err)
 }

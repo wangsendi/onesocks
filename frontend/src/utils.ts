@@ -52,6 +52,12 @@ export function sourceName(state: StoreState, id: string): string {
   return state.subscriptions.find((item) => item.id === id)?.name || id;
 }
 
+// Manual imports carry a pseudo URL ("manual:<id>") instead of a fetch source;
+// the UI shows a localized label wherever the raw value would be confusing.
+export function isManualImport(url: string): boolean {
+  return url.startsWith("manual:");
+}
+
 export function nodeName(state: StoreState, node: NodeInfo): string {
   const prefix = sourceName(state, node.subscription_id) + "-";
   return node.name.startsWith(prefix) ? node.name.slice(prefix.length) : node.name;

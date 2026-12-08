@@ -1,7 +1,8 @@
-import { Alert, Collapse, Form, Input, Modal } from "antd";
+import { Alert, Collapse, Form, Input, Modal, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import { useStore } from "../store";
+import { isManualImport } from "../utils";
 
 interface SubscriptionValues {
   name?: string;
@@ -14,6 +15,10 @@ export default function SubscriptionModal() {
   const editing = state.editing;
   const [form] = Form.useForm<SubscriptionValues>();
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // A manual import has no editable fetch source; showing the "manual:<id>"
+  // pseudo URL as text would invite edits that cannot work. Renaming stays
+  // possible, so the field becomes a hint and the form submits no URL.
+  const manual = Boolean(editing && isManualImport(editing.url));
 
   useEffect(() => {
     setAdvancedOpen(false);
@@ -42,21 +47,29 @@ export default function SubscriptionModal() {
         onFinish={(values) =>
           useStore.getState().submitSubscription({
             name: (values.name ?? "").trim(),
-            url: (values.url ?? "").trim(),
+            url: manual ? "" : (values.url ?? "").trim(),
             interval: (values.interval ?? "").trim(),
             advancedOpen,
           })
         }
       >
-        <Form.Item
-          label={t("subForm.url")}
-          name="url"
-          required={!editing}
-          rules={editing ? [] : [{ required: true, message: t("subForm.urlRequired") }]}
-          extra={t("subForm.urlExtra")}
-        >
-          <Input.TextArea rows={3} placeholder="https://…" autoComplete="off" spellCheck={false} />
-        </Form.Item>
+        {manual ? (
+          <Form.Item label={t("subForm.url")}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t("sub.manualImportHint")}
+            </Typography.Text>
+          </Form.Item>
+        ) : (
+          <Form.Item
+            label={t("subForm.url")}
+            name="url"
+            required={!editing}
+            rules={editing ? [] : [{ required: true, message: t("subForm.urlRequired") }]}
+            extra={t("subForm.urlExtra")}
+          >
+            <Input.TextArea rows={3} placeholder="https://…" autoComplete="off" spellCheck={false} />
+          </Form.Item>
+        )}
         <Form.Item label={t("subForm.name")} name="name">
           <Input autoComplete="off" placeholder={editing ? t("subForm.namePlaceholderEdit") : t("subForm.namePlaceholderAdd")} />
         </Form.Item>
@@ -69,7 +82,7 @@ export default function SubscriptionModal() {
               key: "advanced",
               label: t("subForm.advanced"),
               children: (
-                <Form.Item label={t("subForm.interval")} name="interval">
+                <Form.Item label={t("subForm.interval")} name="interval" extra={t("subForm.intervalExtra")}>
                   <Input placeholder="6h" autoComplete="off" />
                 </Form.Item>
               ),

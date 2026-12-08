@@ -123,6 +123,8 @@ const zh = {
 
   "sub.add": "添加订阅",
   "sub.addWarp": "注册 WARP",
+  "sub.manualImport": "手动导入",
+  "sub.manualImportHint": "手动导入的订阅没有订阅链接，内容只在导入时解析。",
   "sub.col.name": "订阅名称",
   "sub.col.url": "订阅链接",
   "sub.col.count": "节点",
@@ -131,6 +133,15 @@ const zh = {
   "sub.refresh": "刷新",
   "sub.edit": "编辑",
   "sub.delete": "删除",
+
+  "import.button": "导入",
+  "import.title": "导入节点",
+  "import.namePlaceholder": "手动导入",
+  "import.content": "节点内容",
+  "import.contentRequired": "请粘贴要导入的节点内容",
+  "import.contentExtra": "支持节点链接、host:port:user:pass 代理列表、Clash / Mihomo、sing-box、Surge 配置与 base64 文本，自动识别格式。",
+  "import.placeholder": "粘贴节点链接或代理列表……",
+  "import.ok": "解析并导入",
 
   "traffic.none": "流量未提供",
   "traffic.remaining": "剩余 {size}",
@@ -164,6 +175,7 @@ const zh = {
   "subForm.namePlaceholderAdd": "自动命名",
   "subForm.advanced": "更新设置",
   "subForm.interval": "自动更新间隔",
+  "subForm.intervalExtra": "0 表示不自动更新，只能手动刷新。",
 
   "delete.title": "删除订阅",
   "delete.ok": "删除订阅",
@@ -258,8 +270,10 @@ const zh = {
 
   "notice.listUpdated": "列表已更新。",
   "notice.loadFailed": "加载失败：{message}",
+  "notice.warnings": "警告：",
   "notice.subSaved": "订阅已保存。",
   "notice.subAdded": "已添加订阅，导入 {count} 个节点。",
+  "notice.imported": "已导入 {count} 个节点。",
   "notice.subDeleted": "订阅已删除。",
   "notice.warpDone": "已注册并导入，WARP 订阅现共 {count} 个节点。",
   "notice.subRefreshed": "订阅已刷新，共 {count} 个节点。",
@@ -403,6 +417,8 @@ const en: Dict = {
 
   "sub.add": "Add subscription",
   "sub.addWarp": "Register WARP",
+  "sub.manualImport": "Manual import",
+  "sub.manualImportHint": "Manually imported subscriptions have no URL; content is parsed only at import time.",
   "sub.col.name": "Name",
   "sub.col.url": "Subscription URL",
   "sub.col.count": "Nodes",
@@ -411,6 +427,15 @@ const en: Dict = {
   "sub.refresh": "Refresh",
   "sub.edit": "Edit",
   "sub.delete": "Delete",
+
+  "import.button": "Import",
+  "import.title": "Import nodes",
+  "import.namePlaceholder": "Manual import",
+  "import.content": "Node content",
+  "import.contentRequired": "Paste the content to import",
+  "import.contentExtra": "Node links, host:port:user:pass proxy lists, Clash / Mihomo, sing-box, Surge profiles and base64 text are all detected automatically.",
+  "import.placeholder": "Paste node links or a proxy list…",
+  "import.ok": "Parse and import",
 
   "traffic.none": "No traffic info",
   "traffic.remaining": "{size} left",
@@ -444,6 +469,7 @@ const en: Dict = {
   "subForm.namePlaceholderAdd": "Auto-named",
   "subForm.advanced": "Update settings",
   "subForm.interval": "Auto-refresh interval",
+  "subForm.intervalExtra": "0 disables auto-refresh; the subscription is refreshed manually only.",
 
   "delete.title": "Delete subscription",
   "delete.ok": "Delete subscription",
@@ -538,8 +564,10 @@ const en: Dict = {
 
   "notice.listUpdated": "List updated.",
   "notice.loadFailed": "Failed to load: {message}",
+  "notice.warnings": "Warnings:",
   "notice.subSaved": "Subscription saved.",
   "notice.subAdded": "Subscription added, {count} nodes imported.",
+  "notice.imported": "Imported {count} nodes.",
   "notice.subDeleted": "Subscription deleted.",
   "notice.warpDone": "Registered and imported; the WARP subscription now has {count} nodes.",
   "notice.subRefreshed": "Subscription refreshed, {count} nodes in total.",

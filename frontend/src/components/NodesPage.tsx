@@ -231,6 +231,9 @@ export default function NodesPage() {
             <DownOutlined />
           </Button>
         </Dropdown>
+        <Button disabled={state.busy} onClick={() => useStore.getState().openImportForm()}>
+          {t("import.button")}
+        </Button>
       </Toolbar>
 
       <StatStrip>
@@ -307,9 +310,14 @@ export default function NodesPage() {
             emptyText:
               state.nodes.length === 0 ? (
                 <Empty description={t("empty.noNodes")}>
-                  <Button type="primary" onClick={() => useStore.getState().openSubscriptionForm()}>
-                    {t("empty.addFirstSubscription")}
-                  </Button>
+                  <Space>
+                    <Button type="primary" onClick={() => useStore.getState().openSubscriptionForm()}>
+                      {t("empty.addFirstSubscription")}
+                    </Button>
+                    <Button onClick={() => useStore.getState().openImportForm()}>
+                      {t("import.button")}
+                    </Button>
+                  </Space>
                 </Empty>
               ) : (
                 <Empty description={t("empty.noMatchingNodes")} image={Empty.PRESENTED_IMAGE_SIMPLE} />

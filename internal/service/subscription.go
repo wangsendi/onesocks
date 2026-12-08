@@ -35,8 +35,10 @@ func (m *Manager) prepare(sub store.Subscription) (store.Subscription, error) {
 	if sub.RefreshInterval == "" {
 		sub.RefreshInterval = m.options.RefreshInterval.String()
 	}
-	if d, err := time.ParseDuration(sub.RefreshInterval); err != nil || d <= 0 {
-		return sub, coded("invalid_input", "refresh_interval must be a positive duration")
+	// "0" (or any zero duration) is the canonical "never auto-refresh": manual
+	// imports persist with it and the scheduler treats it as unschedulable.
+	if d, err := time.ParseDuration(sub.RefreshInterval); err != nil || d < 0 {
+		return sub, coded("invalid_input", "refresh_interval must be zero or a positive duration")
 	}
 	return sub, nil
 }
@@ -181,20 +183,27 @@ func notFound(err error) bool {
 // continuing past individual failures. Unknown or blank IDs are ignored and
 // appear neither in the results nor in the errors. Each listed subscription
 // carries its state after the attempt, so a failed one is listed with the
-// recorded failure and also reported as an "id: message" error entry.
+// recorded failure and also reported as an "id: message" error entry; warnings
+// (manual imports explain their no-op) come back prefixed with the name.
 func (m *Manager) RefreshSubscriptions(ctx context.Context, ids []string) (domain.SubscriptionBatch, error) {
 	batch := domain.SubscriptionBatch{Subscriptions: []domain.SubscriptionInfo{}}
 	for _, id := range cleanIDs(ids) {
 		if _, ok := m.subscriptionByID(id); !ok {
 			continue
 		}
-		if _, err := m.Refresh(ctx, id); err != nil && !notFound(err) {
+		name := ""
+		result, err := m.Refresh(ctx, id)
+		if err != nil && !notFound(err) {
 			// not_found means the subscription was deleted while the batch ran;
 			// like an unknown ID it is silently skipped.
 			batch.Errors = append(batch.Errors, id+": "+err.Error())
 		}
 		if sub, ok := m.subscriptionByID(id); ok {
+			name = sub.Name
 			batch.Subscriptions = append(batch.Subscriptions, info(sub))
+		}
+		for _, warning := range result.Warnings {
+			batch.Warnings = append(batch.Warnings, name+": "+warning)
 		}
 	}
 	return batch, nil
@@ -230,6 +239,13 @@ func (m *Manager) fetch(ctx context.Context, sub *store.Subscription) ([]string,
 		now := time.Now().UTC()
 		sub.LastAttemptAt, sub.LastSuccessAt, sub.LastError = &now, &now, ""
 		return []string{"registered WARP identities ignore refreshes; extend the pool through the register endpoint"}, nil
+	}
+	// Manually imported content has no fetch source; a refresh only touches the
+	// timestamps and reports why the nodes cannot change.
+	if strings.HasPrefix(sub.URL, manualURLPrefix) {
+		now := time.Now().UTC()
+		sub.LastAttemptAt, sub.LastSuccessAt, sub.LastError = &now, &now, ""
+		return []string{ManualNoRefreshWarning}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.options.FetchTimeout)
 	defer cancel()
@@ -363,7 +379,9 @@ func (m *Manager) wakeScheduler() {
 
 // nextDue returns the soonest refresh time across subscriptions and whether
 // there is anything to schedule. A subscription never attempted (nil
-// LastAttemptAt) is due immediately, matching refreshDue.
+// LastAttemptAt) is due immediately, matching refreshDue. Subscriptions whose
+// interval parses to zero (manual imports, or "0" set explicitly) never
+// schedule a refresh.
 func (m *Manager) nextDue(now time.Time) (time.Time, bool) {
 	var due time.Time
 	found := false
@@ -371,6 +389,9 @@ func (m *Manager) nextDue(now time.Time) (time.Time, bool) {
 		interval, err := time.ParseDuration(sub.RefreshInterval)
 		if err != nil {
 			interval = m.options.RefreshInterval
+		}
+		if interval <= 0 {
+			continue
 		}
 		d := now
 		if sub.LastAttemptAt != nil {
@@ -388,6 +409,9 @@ func (m *Manager) refreshDue(now time.Time) {
 		interval, err := time.ParseDuration(sub.RefreshInterval)
 		if err != nil {
 			interval = m.options.RefreshInterval
+		}
+		if interval <= 0 {
+			continue
 		}
 		if sub.LastAttemptAt != nil && now.Sub(*sub.LastAttemptAt) < interval {
 			continue

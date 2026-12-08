@@ -8,7 +8,7 @@ import { defaultAddress } from "./utils";
 
 export type View = "boot" | "login" | "app";
 export type PageName = "nodes" | "subscriptions";
-export type DialogName = "subscription" | "delete" | "warp";
+export type DialogName = "subscription" | "delete" | "warp" | "import";
 export type DetailPage = "connection" | "diagnostics";
 
 export interface Filters {
@@ -79,9 +79,11 @@ export interface StoreState {
   subFormOpen: boolean;
   deleting: SubscriptionInfo | null;
   warpOpen: boolean;
+  importOpen: boolean;
   subFormError: string;
   warpFormError: string;
   deleteFormError: string;
+  importFormError: string;
   pendingRefresh: string | null;
   filters: Filters;
   filtersOpen: boolean;
@@ -107,9 +109,11 @@ export interface StoreState {
   openSubscriptionForm(subscription?: SubscriptionInfo | null): void;
   openDeleteForm(subscription: SubscriptionInfo): void;
   openWarpForm(): void;
+  openImportForm(): void;
   closeDialog(dialog: DialogName): void;
   setFormError(dialog: DialogName, message: string): void;
   submitSubscription(input: { name: string; url: string; interval: string; advancedOpen: boolean }): void;
+  submitImport(input: { name: string; content: string }): void;
   submitDelete(): void;
   submitWarp(count: number): void;
   refreshSubscription(subscription: SubscriptionInfo): void;
@@ -172,6 +176,9 @@ interface MutateArgs {
   dialog?: DialogName;
   errorID?: boolean;
   refreshID?: string;
+  // Importing nodes invalidates any row selection on either page, because the
+  // freshly imported subscription is the thing the user wants to look at.
+  clearSelection?: boolean;
 }
 
 export const useStore = create<StoreState>((set, get) => ({
@@ -211,9 +218,11 @@ export const useStore = create<StoreState>((set, get) => ({
   subFormOpen: false,
   deleting: null,
   warpOpen: false,
+  importOpen: false,
   subFormError: "",
   warpFormError: "",
   deleteFormError: "",
+  importFormError: "",
   pendingRefresh: null,
   filters: emptyFilters(),
   filtersOpen: false,
@@ -282,9 +291,11 @@ export const useStore = create<StoreState>((set, get) => ({
       subFormOpen: false,
       deleting: null,
       warpOpen: false,
+      importOpen: false,
       subFormError: "",
       warpFormError: "",
       deleteFormError: "",
+      importFormError: "",
       notice: null,
     });
     savedToken("");
@@ -424,16 +435,23 @@ export const useStore = create<StoreState>((set, get) => ({
     set({ warpOpen: true, warpFormError: "" });
   },
 
+  openImportForm() {
+    if (get().busy) return;
+    set({ importOpen: true, importFormError: "" });
+  },
+
   closeDialog(dialog) {
     if (dialog === "subscription") set({ editing: null, subFormOpen: false });
     if (dialog === "delete") set({ deleting: null });
     if (dialog === "warp") set({ warpOpen: false });
+    if (dialog === "import") set({ importOpen: false });
   },
 
   setFormError(dialog, message) {
     if (dialog === "subscription") set({ subFormError: message });
     if (dialog === "warp") set({ warpFormError: message });
     if (dialog === "delete") set({ deleteFormError: message });
+    if (dialog === "import") set({ importFormError: message });
   },
 
   submitSubscription({ name, url, interval, advancedOpen }) {
@@ -449,6 +467,18 @@ export const useStore = create<StoreState>((set, get) => ({
       success: editing ? t("notice.subSaved") : (result) => t("notice.subAdded", { count: result.subscription.node_count }),
       dialog: "subscription",
       errorID: true,
+    });
+  },
+
+  submitImport({ name, content }) {
+    set({ importFormError: "" });
+    void get().mutate({
+      path: "/api/subscriptions/import",
+      init: { method: "POST", body: JSON.stringify({ name, content }) },
+      success: (result) => t("notice.imported", { count: result.subscription.node_count }),
+      dialog: "import",
+      errorID: true,
+      clearSelection: true,
     });
   },
 
@@ -557,12 +587,15 @@ export const useStore = create<StoreState>((set, get) => ({
       if (session !== get().session) return false;
       const refreshed = result?.subscriptions || [];
       const errors = result?.errors || [];
+      const warnings = result?.warnings || [];
       // The response carries the refreshed items; merging them keeps the counts
       // and sync states current even when the reload below is slow or fails.
       const byID = new Map(refreshed.map((sub) => [sub.id, sub]));
       set((state) => ({ subscriptions: state.subscriptions.map((sub) => byID.get(sub.id) || sub) }));
       const message = t("notice.subsRefreshed", { count: refreshed.length });
-      get().notify(errors.length ? message + "\n" + t("notice.subsRefreshPartial", { count: errors.length, errors: errors.join("\n") }) : message, false, errors.length > 0);
+      const failure = errors.length ? "\n" + t("notice.subsRefreshPartial", { count: errors.length, errors: errors.join("\n") }) : "";
+      const hints = warnings.length ? "\n" + t("notice.warnings") + "\n" + warnings.join("\n") : "";
+      get().notify(message + failure + hints, false, errors.length + warnings.length > 0);
       try {
         await get().loadData();
       } catch (error) {
@@ -613,7 +646,7 @@ export const useStore = create<StoreState>((set, get) => ({
     }
   },
 
-  async mutate({ path, init, success, dialog, errorID, refreshID }: MutateArgs) {
+  async mutate({ path, init, success, dialog, errorID, refreshID, clearSelection }: MutateArgs) {
     if (get().busy) return;
     const session = get().session;
     set({ busy: true, pendingRefresh: refreshID || null });
@@ -626,10 +659,22 @@ export const useStore = create<StoreState>((set, get) => ({
       if (dialog) get().closeDialog(dialog);
       const warnings = result?.warnings || [];
       const message = typeof success === "function" ? success(result as MutationResult) : success;
-      get().notify(message + (warnings.length ? "\n" + warnings.join("\n") : ""), false, warnings.length > 0);
+      // Parser and refresh diagnostics arrive verbatim from the backend; the
+      // label keeps them from reading like part of the success line.
+      get().notify(
+        message + (warnings.length ? "\n" + t("notice.warnings") + "\n" + warnings.join("\n") : ""),
+        false,
+        warnings.length > 0,
+      );
+      if (clearSelection) {
+        get().clearNodeSelection();
+        get().clearSubSelection();
+      }
       try {
         await get().loadData();
-        if (result && init.method === "POST" && path === "/api/subscriptions" && get().page === "nodes") {
+        // Creating or importing a subscription on the nodes page switches the
+        // subscription filter to it, so the fresh nodes are what the user sees.
+        if (result && init.method === "POST" && (path === "/api/subscriptions" || path === "/api/subscriptions/import") && get().page === "nodes") {
           get().setFilter("subscription", result.subscription.id);
         }
       } catch (error) {

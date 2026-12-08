@@ -33,6 +33,11 @@ type fakeService struct {
 	enabledUpdated int
 	batch          domain.SubscriptionBatch
 	deletedCount   int
+
+	importCalls  int
+	lastName     string
+	lastContent  string
+	importResult domain.MutationResult
 }
 
 func (f *fakeService) Nodes(id string) domain.NodeList {
@@ -65,6 +70,13 @@ func (f *fakeService) Create(ctx context.Context, input domain.SubscriptionInput
 	f.lastContext = ctx
 	f.lastInput = input
 	return domain.MutationResult{Subscription: domain.SubscriptionInfo{ID: "s_1", Name: input.Name}}, f.err
+}
+func (f *fakeService) ImportContent(ctx context.Context, name, content string) (domain.MutationResult, error) {
+	f.importCalls++
+	f.lastContext = ctx
+	f.lastName = name
+	f.lastContent = content
+	return f.importResult, f.err
 }
 func (f *fakeService) Update(ctx context.Context, id string, input domain.SubscriptionPatch) (domain.MutationResult, error) {
 	f.lastContext = ctx
@@ -476,6 +488,73 @@ func TestNodesEnabledRoute(t *testing.T) {
 	}
 }
 
+func TestContentImportRoute(t *testing.T) {
+	f := &fakeService{importResult: domain.MutationResult{Subscription: domain.SubscriptionInfo{ID: "s_imp", Name: "手动导入-1", NodeCount: 6}, Generation: 4, Warnings: []string{"entry 3: unsupported outbound protocol"}}}
+	h := New(f, config.Config{})
+	w := request(h, http.MethodPost, "/api/subscriptions/import", `{"name":"provider","content":"socks5://u:p@10.0.0.1:1080\n...","extra":1}`, "")
+	if w.Code != http.StatusCreated || w.Header().Get("Location") != "/api/subscriptions/s_imp" {
+		t.Fatalf("import: %d %s", w.Code, w.Body.String())
+	}
+	if f.lastName != "provider" || !strings.Contains(f.lastContent, "socks5://") || f.lastContext == nil {
+		t.Fatalf("import input: name=%q content=%q", f.lastName, f.lastContent)
+	}
+	var result domain.MutationResult
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Subscription.ID != "s_imp" || len(result.Warnings) != 1 || result.Generation != 4 {
+		t.Fatalf("import response: %+v %s", result, w.Body.String())
+	}
+	// Partial parses keep 201; content with zero nodes is the caller's input
+	// problem and reports 400 instead of the fetched-subscription 422.
+	f.err = &domain.Error{Code: "parse_failed", Message: "subscription contains no supported valid nodes; entry 2: invalid port"}
+	w = request(h, http.MethodPost, "/api/subscriptions/import", `{"content":"garbage"}`, "")
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "entry 2: invalid port") || !strings.Contains(w.Body.String(), `"code":"parse_failed"`) {
+		t.Fatalf("failed import: %d %s", w.Code, w.Body.String())
+	}
+	if f.importCalls != 2 {
+		t.Fatalf("import calls = %d", f.importCalls)
+	}
+	// Other service failures keep the shared error mapping.
+	for _, tc := range []struct {
+		code   string
+		status int
+	}{
+		{"conflict", http.StatusConflict},
+		{"invalid_input", http.StatusBadRequest},
+		{"storage_failed", http.StatusInternalServerError},
+	} {
+		f.err = &domain.Error{Code: tc.code, Message: tc.code + " hit"}
+		w = request(h, http.MethodPost, "/api/subscriptions/import", `{"content":"x"}`, "")
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code+" hit") {
+			t.Fatalf("import error %s: %d %s", tc.code, w.Code, w.Body.String())
+		}
+	}
+	f.err = nil
+	f.lastContext = nil
+	// Malformed bodies never reach the service.
+	for _, body := range []string{"", `[]`, `{"content":`, `{"content":3}`} {
+		w = request(h, http.MethodPost, "/api/subscriptions/import", body, "")
+		if w.Code != http.StatusBadRequest || f.lastContext != nil {
+			t.Fatalf("body %q: status=%d", body, w.Code)
+		}
+	}
+	// An empty name is passed through; the service decides the default.
+	w = request(h, http.MethodPost, "/api/subscriptions/import", `{"content":"x"}`, "")
+	if w.Code != http.StatusCreated || f.lastName != "" {
+		t.Fatalf("blank name: %d name=%q", w.Code, f.lastName)
+	}
+	// A token-protected handler rejects wrong or missing credentials first.
+	guarded := &fakeService{}
+	gh := New(guarded, config.Config{APIToken: "secret"})
+	for _, token := range []string{"", "Bearer wrong"} {
+		w = request(gh, http.MethodPost, "/api/subscriptions/import", `{"content":"x"}`, token)
+		if w.Code != http.StatusUnauthorized || guarded.importCalls != 0 {
+			t.Fatalf("token %q: status=%d calls=%d", token, w.Code, guarded.importCalls)
+		}
+	}
+}
+
 func TestSubscriptionRefreshBatchRoute(t *testing.T) {
 	f := &fakeService{batch: domain.SubscriptionBatch{Subscriptions: []domain.SubscriptionInfo{{ID: "s_1", Name: "kept"}}}}
 	h := New(f, config.Config{})
@@ -496,10 +575,10 @@ func TestSubscriptionRefreshBatchRoute(t *testing.T) {
 	if strings.Contains(w.Body.String(), "errors") {
 		t.Fatalf("errors must be omitted when nothing failed: %s", w.Body.String())
 	}
-	f = &fakeService{batch: domain.SubscriptionBatch{Subscriptions: []domain.SubscriptionInfo{}, Errors: []string{"s_2: subscription fetch failed"}}}
+	f = &fakeService{batch: domain.SubscriptionBatch{Subscriptions: []domain.SubscriptionInfo{}, Errors: []string{"s_2: subscription fetch failed"}, Warnings: []string{"manual: 手动导入的订阅不会自动刷新，内容只在导入时解析"}}}
 	h = New(f, config.Config{})
 	w = request(h, http.MethodPost, "/api/subscriptions/refresh", `{"ids":["s_2"]}`, "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"errors":["s_2: subscription fetch failed"]`) || !strings.Contains(w.Body.String(), `"subscriptions":[]`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"errors":["s_2: subscription fetch failed"]`) || !strings.Contains(w.Body.String(), `"subscriptions":[]`) || !strings.Contains(w.Body.String(), `"warnings":["manual:`) {
 		t.Fatalf("failed batch stays a warning at HTTP 200: %d %s", w.Code, w.Body.String())
 	}
 	f.lastContext = nil
