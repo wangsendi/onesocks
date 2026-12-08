@@ -326,6 +326,156 @@ func testAPIToSOCKSToSingBoxAndRefresh(t *testing.T, format string) {
 	}
 }
 
+// Disabling a node must keep it visible in the API while its username stops
+// resolving new SOCKS sessions; re-enabling restores access without a refresh.
+func TestAPINodeEnabledGatesSOCKSUsername(t *testing.T) {
+	remote := startShadowsocks(t)
+	credential := base64.RawStdEncoding.EncodeToString([]byte("aes-128-gcm:integration-secret"))
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "ss://"+credential+"@"+remote+"#香港01\nss://"+credential+"@"+remote+"#日本01")
+	}))
+	defer source.Close()
+	opts := service.Options{DataDir: t.TempDir(), FetchTimeout: 3 * time.Second, RefreshInterval: time.Hour, DrainTimeout: time.Second, Factory: func(ctx context.Context, nodes []engine.Node) (engine.Engine, error) {
+		return singbox.NewWithOptions(ctx, nodes, singbox.Options{})
+	}, Version: "test"}
+	manager, err := service.New(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	control := httptest.NewServer(api.New(manager, config.Config{}))
+	defer control.Close()
+	call := func(method, path string, payload any, want int) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if payload != nil {
+			if err := json.NewEncoder(&buf).Encode(payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequest(method, control.URL+path, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: status %d, want %d: %s", method, path, resp.StatusCode, want, data)
+		}
+		return data
+	}
+	call("POST", "/api/subscriptions", domain.SubscriptionInput{Name: "机场A", URL: source.URL}, 201)
+	var list domain.NodeList
+	if err := json.Unmarshal(call("GET", "/api/nodes", nil, 200), &list); err != nil {
+		t.Fatal(err)
+	}
+	var hongKong, japan domain.NodeInfo
+	for _, node := range list.Items {
+		switch {
+		case strings.HasSuffix(node.Name, "香港01"):
+			hongKong = node
+		case strings.HasSuffix(node.Name, "日本01"):
+			japan = node
+		default:
+			t.Fatalf("unexpected node: %+v", node)
+		}
+		if !node.Enabled {
+			t.Fatalf("fresh node is disabled: %+v", node)
+		}
+	}
+	if hongKong.ID == "" || japan.ID == "" {
+		t.Fatalf("missing fixture nodes: %+v", list)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socksCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- socks.New(manager, socks.Config{}).Serve(socksCtx, listener) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "through-sing-box") }))
+	defer target.Close()
+	dial := func(username string) (string, error) {
+		t.Helper()
+		d, err := proxy.SOCKS5("tcp", listener.Addr().String(), &proxy.Auth{User: username, Password: "anything"}, &net.Dialer{Timeout: 3 * time.Second})
+		if err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		conn, err := d.(proxy.ContextDialer).DialContext(ctx, "tcp", target.Listener.Addr().String())
+		if err != nil {
+			return "", err
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := io.WriteString(conn, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n"); err != nil {
+			return "", err
+		}
+		response, err := io.ReadAll(conn)
+		if err != nil {
+			return "", err
+		}
+		return string(response), nil
+	}
+	for _, username := range []string{hongKong.Username, japan.Username} {
+		if response, err := dial(username); err != nil || !bytes.Contains([]byte(response), []byte("through-sing-box")) {
+			t.Fatalf("username %q before disable: %q, %v", username, response, err)
+		}
+	}
+	var updated struct {
+		Updated int `json:"updated"`
+	}
+	if err := json.Unmarshal(call("POST", "/api/nodes/enabled", map[string]any{"ids": []string{hongKong.ID, "n_missing"}, "enabled": false}, 200), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Updated != 2 {
+		t.Fatalf("disable reported %d updates, want 2 (unknown IDs persist harmlessly)", updated.Updated)
+	}
+	if err := json.Unmarshal(call("GET", "/api/nodes", nil, 200), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range list.Items {
+		if node.ID == hongKong.ID && node.Enabled {
+			t.Fatalf("disabled node is still listed as enabled: %+v", node)
+		}
+		if node.ID == japan.ID && !node.Enabled {
+			t.Fatalf("healthy node is listed as disabled: %+v", node)
+		}
+	}
+	for _, username := range []string{hongKong.Username, hongKong.Name} {
+		if response, err := dial(username); err == nil {
+			_ = response
+			t.Fatalf("disabled node accepted a new SOCKS session as %q", username)
+		}
+	}
+	if response, err := dial(japan.Username); err != nil || !bytes.Contains([]byte(response), []byte("through-sing-box")) {
+		t.Fatalf("healthy node broke while a sibling was disabled: %q, %v", response, err)
+	}
+	if err := json.Unmarshal(call("POST", "/api/nodes/enabled", map[string]any{"ids": []string{hongKong.ID}, "enabled": true}, 200), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Updated != 1 {
+		t.Fatalf("enable reported %d updates, want 1", updated.Updated)
+	}
+	if response, err := dial(hongKong.Username); err != nil || !bytes.Contains([]byte(response), []byte("through-sing-box")) {
+		t.Fatalf("re-enabled node did not resolve again: %q, %v", response, err)
+	}
+}
+
 func authenticateOnly(t *testing.T, address, username string) net.Conn {
 	t.Helper()
 	conn, err := net.Dial("tcp", address)

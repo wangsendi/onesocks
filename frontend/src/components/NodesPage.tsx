@@ -1,33 +1,27 @@
 import { DownOutlined, SearchOutlined } from "@ant-design/icons";
-import { Badge, Button, Dropdown, Empty, Flex, Input, InputNumber, Popover, Select, Space, Table, Tooltip, Typography } from "antd";
+import { Badge, Button, Dropdown, Empty, Flex, Input, InputNumber, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
 import type { TableProps } from "antd";
+import { useState } from "react";
 import { theme } from "antd";
 import { countryOptions, exportNodes, extraFilterKeys, filterOptions, filteredNodes, sortOptions } from "../nodes";
-import { probeFiltered } from "../probes";
+import { probeFiltered, probeIds } from "../probes";
 import { useStore } from "../store";
-import type { StoreState } from "../store";
-import type { NodeInfo, ProbeKind } from "../types";
-import { countryName, ipReport, nodeLatency, nodeName, probePending, probeState, scoreText, sourceName } from "../utils";
-import { LabeledField, ListCard, MetricText, NODES_TABLE_SCROLL_X, NODES_TABLE_SCROLL_Y, PageShell, ProtocolTag, StatStrip, Toolbar } from "./ui";
+import type { NodeInfo } from "../types";
+import { countryName, ipReport, nodeName, probeState, sourceName } from "../utils";
+import {
+  BatchBar,
+  LabeledField,
+  ListCard,
+  NodeMetricCell,
+  NODES_TABLE_SCROLL_X,
+  NODES_TABLE_SCROLL_Y,
+  NODES_TABLE_SCROLL_Y_BATCH,
+  PageShell,
+  ProtocolTag,
+  StatStrip,
+  Toolbar,
+} from "./ui";
 import { t } from "../i18n";
-
-function metricCell(state: StoreState, node: NodeInfo, kind: ProbeKind) {
-  const pending = probePending(state, node.id, kind);
-  const result = kind === "latency" ? node.latency : node.ip_check;
-  const latency = nodeLatency(node);
-  const value = kind === "latency" ? (latency === null ? "—" : latency + " ms") : scoreText(ipReport(node));
-  const text = pending ? t("probe.running") : result?.error ? t("probeStatus.failed") : !result ? t("probeStatus.untested") : value;
-  const muted = pending || (!result?.error && value === "—");
-  const verdict = kind === "ip-check" && !pending ? ipReport(node)?.verdict || "" : "";
-  let tone: "danger" | "warning" | "secondary" | "success" | undefined;
-  if (!pending && result?.error) tone = "danger";
-  else if (muted) tone = "secondary";
-  else if (verdict === "suspicious") tone = "warning";
-  else if (verdict === "vpn_likely" || verdict === "vpn_detected") tone = "danger";
-  else if (kind === "latency" && latency !== null) tone = latency < 200 ? "success" : latency < 500 ? "warning" : "danger";
-  else if (kind === "ip-check" && !result?.error) tone = "success";
-  return <MetricText tone={tone} title={pending ? undefined : result?.error || undefined}>{text}</MetricText>;
-}
 
 function probeStatusOptions() {
   return [
@@ -43,31 +37,45 @@ export default function NodesPage() {
   const { token } = theme.useToken();
   const filters = state.filters;
   const filtered = filteredNodes(state);
+  const selected = state.nodeSelection;
   const pages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
   const current = Math.min(state.nodePage, pages);
   const missing = filtered.filter((node) => probeState(node.ip_check) !== "success").length;
   const advanced = extraFilterKeys.filter((key) => filters[key] !== "").length;
   const anyFilter = Object.values(filters).some((value) => value !== "");
   const probeLocked = Boolean(state.batch) || Object.keys(state.probes).length > 0;
+  // Which enable/disable batch call is in flight, so only the pressed button
+  // spins while the store keeps the rows optimistically updated.
+  const [pendingEnable, setPendingEnable] = useState<null | "enable" | "disable">(null);
+
+  const applyEnabled = async (enabled: boolean) => {
+    const ids = state.nodeSelection;
+    if (!ids.length || pendingEnable !== null) return;
+    setPendingEnable(enabled ? "enable" : "disable");
+    const ok = await useStore.getState().setNodesEnabled(ids, enabled);
+    setPendingEnable(null);
+    // Keep the selection when the call failed so the batch can be retried.
+    if (ok) useStore.getState().clearNodeSelection();
+  };
 
   const oneLine = { minWidth: 0, whiteSpace: "nowrap" as const };
   const columns: TableProps<NodeInfo>["columns"] = [
     {
       title: t("col.node"),
       key: "node",
-      width: 240,
+      width: 220,
       ellipsis: true,
       render: (_, node) => (
-        <Typography.Text strong ellipsis={{ tooltip: nodeName(state, node) }} style={oneLine}>
+        <Typography.Text strong type={node.enabled ? undefined : "secondary"} ellipsis={{ tooltip: nodeName(state, node) }} style={oneLine}>
           {nodeName(state, node)}
         </Typography.Text>
       ),
     },
-    { title: t("col.protocol"), key: "protocol", width: 100, render: (_, node) => <ProtocolTag label={node.protocol.toUpperCase()} /> },
+    { title: t("col.protocol"), key: "protocol", width: 90, render: (_, node) => <ProtocolTag label={node.protocol.toUpperCase()} /> },
     {
       title: t("col.subscription"),
       key: "subscription",
-      width: 170,
+      width: 160,
       ellipsis: true,
       render: (_, node) => (
         <Typography.Text type="secondary" ellipsis={{ tooltip: sourceName(state, node.subscription_id) }} style={oneLine}>
@@ -78,7 +86,7 @@ export default function NodesPage() {
     {
       title: t("col.ip"),
       key: "ip",
-      width: 150,
+      width: 136,
       ellipsis: true,
       render: (_, node) => (
         <Typography.Text code style={{ fontSize: 13 }}>
@@ -89,7 +97,7 @@ export default function NodesPage() {
     {
       title: t("col.region"),
       key: "region",
-      width: 170,
+      width: 160,
       ellipsis: true,
       render: (_, node) => {
         const info = ipReport(node)?.ip_info;
@@ -101,8 +109,26 @@ export default function NodesPage() {
         );
       },
     },
-    { title: t("col.latency"), key: "latency", width: 110, align: "right", ellipsis: true, render: (_, node) => metricCell(state, node, "latency") },
-    { title: t("col.score"), key: "score", width: 110, align: "right", ellipsis: true, render: (_, node) => metricCell(state, node, "ip-check") },
+    { title: t("col.latency"), key: "latency", width: 104, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="latency" /> },
+    { title: t("col.score"), key: "score", width: 100, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="ip-check" /> },
+    {
+      title: t("col.enabled"),
+      key: "enabled",
+      width: 84,
+      align: "center",
+      render: (_, node) => (
+        <Tooltip title={t("node.enableTooltip")}>
+          <Switch
+            size="small"
+            checked={node.enabled}
+            loading={Boolean(state.enabling[node.id])}
+            disabled={state.busy && !state.enabling[node.id]}
+            aria-label={t("col.enabled") + " · " + nodeName(state, node)}
+            onChange={(checked) => void useStore.getState().setNodesEnabled([node.id], checked)}
+          />
+        </Tooltip>
+      ),
+    },
     {
       title: t("col.actions"),
       key: "actions",
@@ -231,12 +257,49 @@ export default function NodesPage() {
         )}
       </StatStrip>
 
+      {selected.length > 0 && (
+        <BatchBar count={selected.length}>
+          <Button size="small" loading={pendingEnable === "enable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(true)}>
+            {t("batch.enable")}
+          </Button>
+          <Button size="small" loading={pendingEnable === "disable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(false)}>
+            {t("batch.disable")}
+          </Button>
+          <Button size="small" disabled={probeLocked || state.busy} onClick={() => void probeIds("latency", selected)}>
+            {state.batch?.kind === "latency" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchLatency")}
+          </Button>
+          <Button size="small" disabled={probeLocked || state.busy} onClick={() => void probeIds("ip-check", selected)}>
+            {state.batch?.kind === "ip-check" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchIP")}
+          </Button>
+          <Button size="small" type="text" disabled={pendingEnable !== null} onClick={() => useStore.getState().clearNodeSelection()}>
+            {t("batch.clear")}
+          </Button>
+          {state.batch && (
+            <Button size="small" type="text" onClick={() => useStore.getState().stopProbes()}>
+              {t("probe.stop")}
+            </Button>
+          )}
+          {state.probeProgress && (
+            <Typography.Text type="success" style={{ fontSize: 12 }}>{state.probeProgress}</Typography.Text>
+          )}
+        </BatchBar>
+      )}
+
       <ListCard>
         <Table<NodeInfo>
           size="middle"
           rowKey="id"
           tableLayout="fixed"
-          scroll={{ x: NODES_TABLE_SCROLL_X, y: NODES_TABLE_SCROLL_Y }}
+          scroll={{ x: NODES_TABLE_SCROLL_X, y: selected.length ? NODES_TABLE_SCROLL_Y_BATCH : NODES_TABLE_SCROLL_Y }}
+          rowSelection={{
+            // Selection lives in the store and is keyed by node id, so it
+            // survives pagination, filters and page switches; rows that leave
+            // the table (deleted subscription, refreshed feed) are pruned by
+            // the store on the next sync.
+            selectedRowKeys: selected,
+            preserveSelectedRowKeys: true,
+            onChange: (keys) => useStore.getState().setNodeSelection(keys.map(String)),
+          }}
           columns={columns}
           dataSource={filtered}
           loading={state.loading}

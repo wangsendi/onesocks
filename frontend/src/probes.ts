@@ -84,11 +84,23 @@ export async function probeFiltered(kind: ProbeKind, incompleteOnly = false) {
   const ids = filteredNodes(current)
     .filter((node) => !incompleteOnly || probeState(resultField(node, kind)) !== "success")
     .map((node) => node.id);
+  await runProbeBatch(kind, ids, incompleteOnly);
+}
+
+// Batch entry point restricted to an explicit id list (the table selection);
+// it shares the same batch machinery and progress reporting as probeFiltered.
+export async function probeIds(kind: ProbeKind, ids: string[]) {
+  const current = useStore.getState();
+  if (current.batch || probeControllers.size) return;
+  await runProbeBatch(kind, ids, false);
+}
+
+async function runProbeBatch(kind: ProbeKind, ids: string[], incompleteOnly: boolean) {
   if (!ids.length) return;
-  const currentSession = current.session;
+  const currentSession = useStore.getState().session;
   const controller = new AbortController();
   const job: BatchJob = { kind, incompleteOnly, done: 0, failed: 0, stopped: false };
-  const probes = { ...current.probes };
+  const probes: Record<string, true> = {};
   for (const id of ids) {
     probeControllers.set(id + ":" + kind, controller);
     probes[id + ":" + kind] = true;

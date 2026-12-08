@@ -238,6 +238,155 @@ func assertOpen(t *testing.T, e *fakeEngine) {
 	}
 }
 
+func TestSetNodesEnabledKeepsListingButDropsRuntime(t *testing.T) {
+	factory := &fakeFactory{}
+	f := newFeed(t, document(ssNode("alpha", 1001), ssNode("beta", 1002)))
+	dir := t.TempDir()
+	m := newManager(t, dir, factory, time.Second)
+	sub := createSubscription(t, m, "A", f.server.URL)
+	alphaID, betaID := domain.NodeID(sub.Subscription.ID, "alpha"), domain.NodeID(sub.Subscription.ID, "beta")
+	for _, node := range m.Nodes("").Items {
+		if !node.Enabled {
+			t.Fatalf("fresh node is disabled by default: %+v", node)
+		}
+	}
+	// A session started before the change keeps its pinned runtime.
+	oldLease, oldConn := leaseAndDial(t, m, alphaID)
+	updated, err := m.SetNodesEnabled(context.Background(), []string{alphaID, " ", "n_unknown", alphaID}, false)
+	if err != nil || updated != 2 {
+		t.Fatalf("disable updated=%d error=%v", updated, err)
+	}
+	listing := m.Nodes("")
+	if len(listing.Items) != 2 {
+		t.Fatalf("disabled node left the listing: %+v", listing)
+	}
+	for _, node := range listing.Items {
+		if node.ID == alphaID && node.Enabled {
+			t.Fatal("disabled node is listed as enabled")
+		}
+		if node.ID == betaID && !node.Enabled {
+			t.Fatal("healthy node is listed as disabled")
+		}
+	}
+	engines := factory.all()
+	last := engines[len(engines)-1]
+	if _, ok := last.nodes[alphaID]; ok {
+		t.Fatal("disabled node stayed in the runtime engine")
+	}
+	if _, ok := last.nodes[betaID]; !ok {
+		t.Fatal("healthy node was dropped from the runtime engine")
+	}
+	for _, username := range []string{alphaID, "A-alpha"} {
+		if _, err := m.Acquire(username); err == nil {
+			t.Fatalf("disabled node accepted a new session as %q", username)
+		}
+	}
+	lease, err := m.Acquire(betaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lease.Close()
+	assertEcho(t, oldConn)
+	_ = oldLease.Close()
+	// Re-enabling restores resolution without touching the subscription.
+	if _, err := m.SetNodesEnabled(context.Background(), []string{alphaID}, true); err != nil {
+		t.Fatal(err)
+	}
+	lease, err = m.Acquire(alphaID)
+	if err != nil {
+		t.Fatal("re-enabled node did not resolve again:", err)
+	}
+	_ = lease.Close()
+	// Repeating the same disable stays idempotent.
+	if updated, err := m.SetNodesEnabled(context.Background(), []string{alphaID}, false); err != nil || updated != 1 {
+		t.Fatalf("repeated disable updated=%d error=%v", updated, err)
+	}
+	// The flag survives a refresh that rebuilds the stored node rows.
+	f.set(document(ssNode("alpha", 1003), ssNode("beta", 1002)), http.StatusOK)
+	if _, err := m.Refresh(context.Background(), sub.Subscription.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range m.Nodes("").Items {
+		if node.ID == alphaID && node.Enabled {
+			t.Fatal("refresh reset the disabled flag")
+		}
+	}
+	if _, err := m.Acquire(alphaID); err == nil {
+		t.Fatal("refresh re-enabled the disabled node in the runtime")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored := newManager(t, dir, &fakeFactory{}, time.Second)
+	for _, node := range restored.Nodes("").Items {
+		if node.ID == alphaID && node.Enabled {
+			t.Fatal("restart lost the disabled flag")
+		}
+	}
+	if _, err := restored.Acquire(alphaID); err == nil {
+		t.Fatal("restart re-enabled the disabled node")
+	}
+	if _, err := restored.Acquire(betaID); err != nil {
+		t.Fatal("restart disabled the healthy node:", err)
+	}
+}
+
+func TestRefreshSubscriptionsContinuesPastFailures(t *testing.T) {
+	good := newFeed(t, document(ssNode("node", 1001)))
+	bad := newFeed(t, document(ssNode("node", 1002)))
+	m := newManager(t, t.TempDir(), &fakeFactory{}, time.Second)
+	first := createSubscription(t, m, "Good", good.server.URL)
+	second := createSubscription(t, m, "Bad", bad.server.URL)
+	batch, err := m.RefreshSubscriptions(context.Background(), nil)
+	if err != nil || batch.Subscriptions == nil || len(batch.Subscriptions) != 0 || batch.Errors != nil {
+		t.Fatalf("empty batch=%+v error=%v", batch, err)
+	}
+	bad.set("upstream unavailable", http.StatusServiceUnavailable)
+	batch, err = m.RefreshSubscriptions(context.Background(), []string{second.Subscription.ID, "s_missing", " ", first.Subscription.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Subscriptions) != 2 || len(batch.Errors) != 1 {
+		t.Fatalf("batch=%+v", batch)
+	}
+	if !strings.HasPrefix(batch.Errors[0], second.Subscription.ID+": ") || !strings.Contains(batch.Errors[0], "HTTP 503") {
+		t.Fatalf("error entry %q", batch.Errors[0])
+	}
+	for _, sub := range batch.Subscriptions {
+		if sub.ID == second.Subscription.ID && !sub.Stale {
+			t.Fatal("failed refresh lost its stale marker")
+		}
+		if sub.ID == first.Subscription.ID && sub.Stale {
+			t.Fatal("successful refresh reported stale")
+		}
+	}
+	if first.Subscription.NodeCount != 1 || len(m.Subscriptions()) != 2 {
+		t.Fatalf("batch refresh changed the subscription set: %+v", m.Subscriptions())
+	}
+}
+
+func TestDeleteSubscriptionsIgnoresUnknownIDs(t *testing.T) {
+	f := newFeed(t, document(ssNode("node", 1001)))
+	m := newManager(t, t.TempDir(), &fakeFactory{}, time.Second)
+	first := createSubscription(t, m, "A", f.server.URL)
+	second := createSubscription(t, m, "B", f.server.URL+"/second")
+	deleted, err := m.DeleteSubscriptions(context.Background(), []string{first.Subscription.ID, "s_missing", "", first.Subscription.ID})
+	if err != nil || deleted != 1 {
+		t.Fatalf("deleted=%d error=%v", deleted, err)
+	}
+	if len(m.Subscriptions()) != 1 || m.Subscriptions()[0].ID != second.Subscription.ID || len(m.Nodes("").Items) != 1 {
+		t.Fatal("batch delete removed the wrong subscriptions")
+	}
+	deleted, err = m.DeleteSubscriptions(context.Background(), []string{first.Subscription.ID})
+	if err != nil || deleted != 0 {
+		t.Fatalf("repeat delete deleted=%d error=%v", deleted, err)
+	}
+	deleted, err = m.DeleteSubscriptions(context.Background(), []string{second.Subscription.ID})
+	if err != nil || deleted != 1 || len(m.Subscriptions()) != 0 || len(m.Nodes("").Items) != 0 {
+		t.Fatalf("final delete deleted=%d error=%v state=%+v", deleted, err, m.Subscriptions())
+	}
+}
+
 func TestSubscriptionURLFragmentsAreIgnoredForFetchAndIdentity(t *testing.T) {
 	requests := make(chan string, 4)
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

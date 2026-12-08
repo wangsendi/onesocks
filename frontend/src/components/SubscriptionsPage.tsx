@@ -1,10 +1,24 @@
-import { Button, Empty, Space, Table, Typography } from "antd";
+import { Button, Empty, Modal, Space, Table, Typography } from "antd";
 import type { TableProps } from "antd";
 import { useState } from "react";
 import { t } from "../i18n";
 import { useStore } from "../store";
 import type { SubscriptionInfo } from "../types";
-import { ListCard, PageShell, SUBSCRIPTIONS_TABLE_SCROLL_X, SUBSCRIPTIONS_TABLE_SCROLL_Y, SubscriptionSyncCell, SubscriptionTrafficCell, Toolbar } from "./ui";
+import {
+  BatchBar,
+  ListCard,
+  PageShell,
+  SUBSCRIPTIONS_TABLE_SCROLL_X,
+  SUBSCRIPTIONS_TABLE_SCROLL_Y,
+  SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH,
+  SubscriptionSyncCell,
+  SubscriptionTrafficCell,
+  Toolbar,
+} from "./ui";
+
+// Names shown verbatim in the batch delete confirmation; the rest collapse into
+// an "and N more" line.
+const CONFIRM_NAME_LIMIT = 5;
 
 // The subscriptions table keeps its pager in component state: the store's
 // nodePage belongs to the nodes table and the store semantics stay untouched.
@@ -12,14 +26,42 @@ export default function SubscriptionsPage() {
   const state = useStore();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const selected = state.subSelection;
+  // Which batch action is in flight, so only the pressed button spins.
+  const [refreshing, setRefreshing] = useState(false);
+  const [confirmIDs, setConfirmIDs] = useState<string[] | null>(null);
   const pages = Math.max(1, Math.ceil(state.subscriptions.length / pageSize));
   const current = Math.min(page, pages);
+
+  const refreshSelected = async () => {
+    if (refreshing || !selected.length) return;
+    setRefreshing(true);
+    await useStore.getState().refreshSubscriptions(selected);
+    setRefreshing(false);
+  };
+
+  const confirmDelete = async () => {
+    if (!confirmIDs) return;
+    const ok = await useStore.getState().deleteSubscriptions(confirmIDs);
+    // On failure the modal stays open (the notice carries the error) so the
+    // batch can be retried.
+    if (ok) {
+      setConfirmIDs(null);
+      useStore.getState().clearSubSelection();
+    }
+  };
+
+  const confirmSubs = (confirmIDs ?? [])
+    .map((id) => state.subscriptions.find((sub) => sub.id === id))
+    .filter((sub): sub is SubscriptionInfo => Boolean(sub));
+  const confirmShown = confirmSubs.slice(0, CONFIRM_NAME_LIMIT);
+  const confirmRest = Math.max(0, confirmSubs.length - confirmShown.length);
 
   const columns: TableProps<SubscriptionInfo>["columns"] = [
     {
       title: t("sub.col.name"),
       key: "name",
-      width: 150,
+      width: 140,
       ellipsis: true,
       render: (_, subscription) => (
         <Typography.Text strong ellipsis={{ tooltip: subscription.name }} style={{ maxWidth: "100%" }}>
@@ -30,7 +72,7 @@ export default function SubscriptionsPage() {
     {
       title: t("sub.col.url"),
       key: "url",
-      width: 290,
+      width: 260,
       ellipsis: true,
       render: (_, subscription) => (
         <Typography.Text code ellipsis={{ tooltip: subscription.url }} style={{ maxWidth: "100%", fontSize: 12 }}>
@@ -38,18 +80,18 @@ export default function SubscriptionsPage() {
         </Typography.Text>
       ),
     },
-    { title: t("sub.col.count"), key: "count", width: 60, align: "right", ellipsis: true, render: (_, subscription) => subscription.node_count },
+    { title: t("sub.col.count"), key: "count", width: 64, align: "right", ellipsis: true, render: (_, subscription) => subscription.node_count },
     {
       title: t("sub.col.traffic"),
       key: "traffic",
-      width: 330,
+      width: 300,
       ellipsis: true,
       render: (_, subscription) => <SubscriptionTrafficCell subscription={subscription} />,
     },
     {
       title: t("sub.col.sync"),
       key: "sync",
-      width: 220,
+      width: 200,
       ellipsis: true,
       render: (_, subscription) => <SubscriptionSyncCell subscription={subscription} />,
     },
@@ -95,12 +137,34 @@ export default function SubscriptionsPage() {
           </>
         }
       />
+      {selected.length > 0 && (
+        <BatchBar count={selected.length}>
+          <Button size="small" loading={refreshing} disabled={refreshing || state.busy} onClick={() => void refreshSelected()}>
+            {t("batch.refreshSelected")}
+          </Button>
+          <Button size="small" danger disabled={state.busy} onClick={() => setConfirmIDs(selected)}>
+            {t("batch.deleteSelected")}
+          </Button>
+          <Button size="small" type="text" disabled={state.busy} onClick={() => useStore.getState().clearSubSelection()}>
+            {t("batch.clear")}
+          </Button>
+        </BatchBar>
+      )}
       <ListCard>
         <Table<SubscriptionInfo>
           size="middle"
           rowKey="id"
           tableLayout="fixed"
-          scroll={{ x: SUBSCRIPTIONS_TABLE_SCROLL_X, y: SUBSCRIPTIONS_TABLE_SCROLL_Y }}
+          scroll={{ x: SUBSCRIPTIONS_TABLE_SCROLL_X, y: selected.length ? SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH : SUBSCRIPTIONS_TABLE_SCROLL_Y }}
+          rowSelection={{
+            // Selection lives in the store and is keyed by subscription id, so
+            // it survives pagination and page switches; rows that disappear
+            // (already deleted, pruned feed) are dropped by the store on the
+            // next sync.
+            selectedRowKeys: selected,
+            preserveSelectedRowKeys: true,
+            onChange: (keys) => useStore.getState().setSubSelection(keys.map(String)),
+          }}
           columns={columns}
           dataSource={state.subscriptions}
           loading={state.loading}
@@ -129,6 +193,37 @@ export default function SubscriptionsPage() {
           }}
         />
       </ListCard>
+      <Modal
+        title={t("batch.deleteTitle")}
+        open={confirmIDs !== null}
+        centered
+        width={480}
+        onCancel={() => setConfirmIDs(null)}
+        maskClosable={false}
+        keyboard={!state.busy}
+        destroyOnHidden
+        okText={t("batch.deleteSelected")}
+        cancelText={t("action.cancel")}
+        okButtonProps={{ danger: true }}
+        confirmLoading={state.busy}
+        onOk={() => void confirmDelete()}
+      >
+        <Typography.Text style={{ display: "block", marginTop: 24 }}>
+          {t("batch.deleteConfirm", { count: confirmIDs?.length ?? 0 })}
+        </Typography.Text>
+        <div style={{ marginTop: 12 }}>
+          {confirmShown.map((subscription) => (
+            <Typography.Text key={subscription.id} style={{ display: "block", fontSize: 12, overflowWrap: "anywhere" }}>
+              {subscription.name}
+            </Typography.Text>
+          ))}
+          {confirmRest > 0 && (
+            <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+              {t("batch.moreCount", { count: confirmRest })}
+            </Typography.Text>
+          )}
+        </div>
+      </Modal>
     </PageShell>
   );
 }

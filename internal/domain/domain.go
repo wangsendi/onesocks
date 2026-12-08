@@ -49,6 +49,7 @@ type NodeInfo struct {
 	Protocol       string          `json:"protocol"`
 	SubscriptionID string          `json:"subscription_id"`
 	Health         string          `json:"health"`
+	Enabled        bool            `json:"enabled"`
 	Outbound       json.RawMessage `json:"outbound"`
 	Latency        *LatencyResult  `json:"latency,omitempty"`
 	IPCheck        *IPCheckResult  `json:"ip_check,omitempty"`
@@ -127,6 +128,15 @@ type MutationResult struct {
 	Subscription SubscriptionInfo `json:"subscription"`
 	Generation   uint64           `json:"generation"`
 	Warnings     []string         `json:"warnings,omitempty"`
+}
+
+// SubscriptionBatch reports a bulk refresh. Every requested subscription that
+// existed when the batch reached it is listed with its state after the
+// attempt; Errors carries one "id: message" entry per failed refresh and is
+// omitted when every refresh succeeded.
+type SubscriptionBatch struct {
+	Subscriptions []SubscriptionInfo `json:"subscriptions"`
+	Errors        []string           `json:"errors,omitempty"`
 }
 
 type Status struct {

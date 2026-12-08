@@ -16,7 +16,10 @@ import (
 
 type Service interface {
 	Nodes(subscriptionID string) domain.NodeList
+	SetNodesEnabled(context.Context, []string, bool) (int, error)
 	Subscriptions() []domain.SubscriptionInfo
+	RefreshSubscriptions(context.Context, []string) (domain.SubscriptionBatch, error)
+	DeleteSubscriptions(context.Context, []string) (int, error)
 	Create(context.Context, domain.SubscriptionInput) (domain.MutationResult, error)
 	Update(context.Context, string, domain.SubscriptionPatch) (domain.MutationResult, error)
 	Refresh(context.Context, string) (domain.MutationResult, error)
@@ -65,11 +68,14 @@ func New(service Service, cfg config.Config) http.Handler {
 		}{items})
 	})
 	router.POST("/api/subscriptions", h.create)
+	router.POST("/api/subscriptions/refresh", h.refreshBatch)
+	router.POST("/api/subscriptions/delete", h.deleteBatch)
+	router.POST("/api/nodes/enabled", h.setNodesEnabled)
+	router.POST("/api/nodes/probe", h.probeBatch)
+	router.POST("/api/warp/register", h.registerWARP)
 	router.PATCH("/api/subscriptions/:id", h.update)
 	router.DELETE("/api/subscriptions/:id", h.delete)
 	router.POST("/api/subscriptions/:id/refresh", h.refresh)
-	router.POST("/api/nodes/probe", h.probeBatch)
-	router.POST("/api/warp/register", h.registerWARP)
 	router.POST("/api/nodes/:id/latency", h.probe("latency"))
 	router.POST("/api/nodes/:id/ip-check", h.probe("ip-check"))
 	return router
@@ -135,6 +141,50 @@ func (h *handler) delete(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+type batchIDs struct {
+	IDs []string `json:"ids"`
+}
+
+func (h *handler) setNodesEnabled(c *gin.Context) {
+	var input struct {
+		batchIDs
+		// Enabled is a pointer so a request that omits it is rejected instead
+		// of silently disabling the whole selection.
+		Enabled *bool `json:"enabled"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	if input.Enabled == nil {
+		writeError(c, http.StatusBadRequest, "invalid_input", "enabled must be true or false")
+		return
+	}
+	updated, err := h.service.SetNodesEnabled(c.Request.Context(), input.IDs, *input.Enabled)
+	respond(c, http.StatusOK, struct {
+		Updated int `json:"updated"`
+	}{Updated: updated}, err)
+}
+
+func (h *handler) refreshBatch(c *gin.Context) {
+	var input batchIDs
+	if !decode(c, &input) {
+		return
+	}
+	batch, err := h.service.RefreshSubscriptions(c.Request.Context(), input.IDs)
+	respond(c, http.StatusOK, batch, err)
+}
+
+func (h *handler) deleteBatch(c *gin.Context) {
+	var input batchIDs
+	if !decode(c, &input) {
+		return
+	}
+	deleted, err := h.service.DeleteSubscriptions(c.Request.Context(), input.IDs)
+	respond(c, http.StatusOK, struct {
+		Deleted int `json:"deleted"`
+	}{Deleted: deleted}, err)
 }
 
 func decode(c *gin.Context, value any) bool {

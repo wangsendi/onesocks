@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, setUnauthorizedHandler } from "./api";
+import { api, requestNodesEnabled, requestSubscriptionsDelete, requestSubscriptionsRefresh, setUnauthorizedHandler } from "./api";
 import { applyLang, currentLang, t } from "./i18n";
 import type { Lang } from "./i18n";
 import type { ApiError } from "./api";
@@ -53,6 +53,13 @@ export interface StoreState {
   disconnected: boolean;
   nodes: NodeInfo[];
   subscriptions: SubscriptionInfo[];
+  // Multi-select state for the two tables, keyed by row id and kept in the
+  // store so it survives pagination, filters and page switches.
+  nodeSelection: string[];
+  subSelection: string[];
+  // Node ids with an in-flight enable/disable call; the row switch shows a
+  // spinner from this map while the optimistic update is being confirmed.
+  enabling: Record<string, true>;
   generation: number;
   loading: boolean;
   busy: boolean;
@@ -106,6 +113,13 @@ export interface StoreState {
   submitDelete(): void;
   submitWarp(count: number): void;
   refreshSubscription(subscription: SubscriptionInfo): void;
+  setNodeSelection(ids: string[]): void;
+  clearNodeSelection(): void;
+  setSubSelection(ids: string[]): void;
+  clearSubSelection(): void;
+  setNodesEnabled(ids: string[], enabled: boolean): Promise<boolean>;
+  refreshSubscriptions(ids: string[]): Promise<boolean>;
+  deleteSubscriptions(ids: string[]): Promise<boolean>;
   notify(message: string, error?: boolean, persistent?: boolean): void;
   stopProbes(): void;
   toggleTheme(): void;
@@ -175,6 +189,9 @@ export const useStore = create<StoreState>((set, get) => ({
   disconnected: false,
   nodes: [],
   subscriptions: [],
+  nodeSelection: [],
+  subSelection: [],
+  enabling: {},
   generation: 0,
   loading: false,
   busy: false,
@@ -248,6 +265,9 @@ export const useStore = create<StoreState>((set, get) => ({
       config: null,
       nodes: [],
       subscriptions: [],
+      nodeSelection: [],
+      subSelection: [],
+      enabling: {},
       detailID: "",
       loading: false,
       busy: false,
@@ -289,7 +309,7 @@ export const useStore = create<StoreState>((set, get) => ({
       patch.config = config;
       const previous = new Map(get().nodes.map((node) => [node.id, node]));
       patch.nodes = (nodes?.items || []).map((node) => {
-        const merged = { ...node };
+        const merged = { ...node, enabled: node.enabled !== false };
         const old = previous.get(node.id);
         const oldLatency = old?.latency;
         if (oldLatency && (!merged.latency || Date.parse(oldLatency.checked_at) > Date.parse(merged.latency.checked_at))) {
@@ -303,6 +323,11 @@ export const useStore = create<StoreState>((set, get) => ({
       });
       const detailID = get().detailID;
       patch.detailID = detailID && patch.nodes.some((node) => node.id === detailID) ? detailID : "";
+      // A selection whose rows disappeared (deleted subscription, refreshed
+      // feed) cannot be acted on any more; pruning keeps the batch bars honest.
+      const nodeIDs = new Set(patch.nodes.map((node) => node.id));
+      patch.nodeSelection = get().nodeSelection.filter((id) => nodeIDs.has(id));
+      patch.subSelection = get().subSelection.filter((id) => (subscriptions?.items || []).some((sub) => sub.id === id));
       patch.subscriptions = subscriptions?.items || [];
       patch.generation = nodes?.generation ?? get().generation;
       patch.lastSync = "更新于 " + new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
@@ -459,6 +484,133 @@ export const useStore = create<StoreState>((set, get) => ({
       success: (result) => t("notice.subRefreshed", { count: result.subscription.node_count }),
       refreshID: subscription.id,
     });
+  },
+
+  setNodeSelection(ids) {
+    set({ nodeSelection: ids });
+  },
+
+  clearNodeSelection() {
+    set({ nodeSelection: [] });
+  },
+
+  setSubSelection(ids) {
+    set({ subSelection: ids });
+  },
+
+  clearSubSelection() {
+    set({ subSelection: [] });
+  },
+
+  // Optimistic enable/disable: the affected rows flip immediately and roll back
+  // when the batch call fails; the outcome surfaces through the notice system.
+  async setNodesEnabled(ids, enabled) {
+    if (get().busy || !ids.length) return false;
+    const session = get().session;
+    const idSet = new Set(ids);
+    // Per-id snapshots of the pre-toggle value: the rollback restores only the
+    // enabled field, so probe results landing meanwhile are not clobbered.
+    const before = new Map(
+      get()
+        .nodes.filter((node) => idSet.has(node.id))
+        .map((node) => [node.id, node.enabled]),
+    );
+    const enabling: Record<string, true> = {};
+    for (const id of ids) enabling[id] = true;
+    set((state) => ({ busy: true, enabling, nodes: state.nodes.map((node) => (idSet.has(node.id) ? { ...node, enabled } : node)) }));
+    get().notify("");
+    try {
+      const result = await requestNodesEnabled(ids, enabled);
+      if (session !== get().session) return false;
+      const message = t(enabled ? "notice.nodesEnabled" : "notice.nodesDisabled", { count: result?.updated ?? ids.length });
+      get().notify(message);
+      try {
+        await get().loadData();
+      } catch (error) {
+        if (!(error as ApiError).unauthorized) get().notify(t("notice.reloadFailed", { message, error: (error as Error).message }), true);
+      }
+      return true;
+    } catch (error) {
+      if ((error as ApiError).unauthorized || session !== get().session) return false;
+      set((state) => ({ nodes: state.nodes.map((node) => (before.has(node.id) ? { ...node, enabled: before.get(node.id)! } : node)) }));
+      get().notify(t("notice.nodesEnableFailed", { message: (error as Error).message }), true);
+      try {
+        await get().loadData();
+      } catch {
+        /* The optimistic rollback stays visible until the next sync. */
+      }
+      return false;
+    } finally {
+      if (session === get().session) set({ busy: false, enabling: {} });
+    }
+  },
+
+  async refreshSubscriptions(ids) {
+    if (get().busy || !ids.length) return false;
+    const session = get().session;
+    set({ busy: true });
+    get().notify("");
+    try {
+      const result = await requestSubscriptionsRefresh(ids);
+      // A 204 would resolve as null; it still counts as a success — only a
+      // session change aborts the merge-and-reload flow.
+      if (session !== get().session) return false;
+      const refreshed = result?.subscriptions || [];
+      const errors = result?.errors || [];
+      // The response carries the refreshed items; merging them keeps the counts
+      // and sync states current even when the reload below is slow or fails.
+      const byID = new Map(refreshed.map((sub) => [sub.id, sub]));
+      set((state) => ({ subscriptions: state.subscriptions.map((sub) => byID.get(sub.id) || sub) }));
+      const message = t("notice.subsRefreshed", { count: refreshed.length });
+      get().notify(errors.length ? message + "\n" + t("notice.subsRefreshPartial", { count: errors.length, errors: errors.join("\n") }) : message, false, errors.length > 0);
+      try {
+        await get().loadData();
+      } catch (error) {
+        if (!(error as ApiError).unauthorized) get().notify(t("notice.reloadFailed", { message, error: (error as Error).message }), true);
+      }
+      return true;
+    } catch (error) {
+      if ((error as ApiError).unauthorized || session !== get().session) return false;
+      get().notify(t("notice.subsRefreshFailed", { message: (error as Error).message }), true);
+      try {
+        await get().loadData();
+      } catch {
+        /* Keep the original operation error visible. */
+      }
+      return false;
+    } finally {
+      if (session === get().session) set({ busy: false });
+    }
+  },
+
+  async deleteSubscriptions(ids) {
+    if (get().busy || !ids.length) return false;
+    const session = get().session;
+    set({ busy: true });
+    get().notify("");
+    try {
+      const result = await requestSubscriptionsDelete(ids);
+      if (session !== get().session) return false;
+      const message = t("notice.subsDeleted", { count: result?.deleted ?? ids.length });
+      get().notify(message);
+      try {
+        await get().loadData();
+      } catch (error) {
+        if (!(error as ApiError).unauthorized) get().notify(t("notice.reloadFailed", { message, error: (error as Error).message }), true);
+      }
+      return true;
+    } catch (error) {
+      if ((error as ApiError).unauthorized || session !== get().session) return false;
+      get().notify(t("notice.subsDeleteFailed", { message: (error as Error).message }), true);
+      try {
+        await get().loadData();
+      } catch {
+        /* Keep the original operation error visible. */
+      }
+      return false;
+    } finally {
+      if (session === get().session) set({ busy: false });
+    }
   },
 
   async mutate({ path, init, success, dialog, errorID, refreshID }: MutateArgs) {

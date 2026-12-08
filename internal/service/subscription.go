@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -157,6 +158,69 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	}
 	s.Subscriptions = append(s.Subscriptions[:i], s.Subscriptions[i+1:]...)
 	return m.commit(ctx, s, id)
+}
+
+// subscriptionByID returns a snapshot of one subscription from the published
+// state, reporting false for unknown IDs.
+func (m *Manager) subscriptionByID(id string) (store.Subscription, bool) {
+	s := m.current()
+	i := find(s, id)
+	if i < 0 {
+		return store.Subscription{}, false
+	}
+	return s.Subscriptions[i], true
+}
+
+// notFound reports whether err is the coded error for a missing subscription.
+func notFound(err error) bool {
+	var coded *domain.Error
+	return errors.As(err, &coded) && coded.Code == "not_found"
+}
+
+// RefreshSubscriptions refreshes the supplied subscriptions sequentially,
+// continuing past individual failures. Unknown or blank IDs are ignored and
+// appear neither in the results nor in the errors. Each listed subscription
+// carries its state after the attempt, so a failed one is listed with the
+// recorded failure and also reported as an "id: message" error entry.
+func (m *Manager) RefreshSubscriptions(ctx context.Context, ids []string) (domain.SubscriptionBatch, error) {
+	batch := domain.SubscriptionBatch{Subscriptions: []domain.SubscriptionInfo{}}
+	for _, id := range cleanIDs(ids) {
+		if _, ok := m.subscriptionByID(id); !ok {
+			continue
+		}
+		if _, err := m.Refresh(ctx, id); err != nil && !notFound(err) {
+			// not_found means the subscription was deleted while the batch ran;
+			// like an unknown ID it is silently skipped.
+			batch.Errors = append(batch.Errors, id+": "+err.Error())
+		}
+		if sub, ok := m.subscriptionByID(id); ok {
+			batch.Subscriptions = append(batch.Subscriptions, info(sub))
+		}
+	}
+	return batch, nil
+}
+
+// DeleteSubscriptions deletes the supplied subscriptions and returns how many
+// were removed. Unknown or blank IDs are ignored; the first storage or
+// lifecycle failure aborts the batch and is reported with the partial count.
+func (m *Manager) DeleteSubscriptions(ctx context.Context, ids []string) (int, error) {
+	deleted := 0
+	for _, id := range cleanIDs(ids) {
+		if _, ok := m.subscriptionByID(id); !ok {
+			continue
+		}
+		err := m.Delete(ctx, id)
+		if err != nil {
+			// not_found means another request deleted it first; the ID is gone
+			// either way and stays uncounted.
+			if !notFound(err) {
+				return deleted, err
+			}
+			continue
+		}
+		deleted++
+	}
+	return deleted, nil
 }
 
 func (m *Manager) fetch(ctx context.Context, sub *store.Subscription) ([]string, error) {

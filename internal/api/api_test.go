@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,17 +23,43 @@ type fakeService struct {
 	lastInput   domain.SubscriptionInput
 	lastPatch   domain.SubscriptionPatch
 	lastID      string
+	lastIDs     []string
+	lastEnabled bool
 	filter      string
 	probeKind   string
 	err         error
 	lastContext context.Context
+
+	enabledUpdated int
+	batch          domain.SubscriptionBatch
+	deletedCount   int
 }
 
 func (f *fakeService) Nodes(id string) domain.NodeList {
 	f.filter = id
-	return domain.NodeList{Items: []domain.NodeInfo{{ID: "n_1", Username: "n_1", Name: "test", Health: "unknown"}}, Generation: 3}
+	return domain.NodeList{Items: []domain.NodeInfo{{ID: "n_1", Username: "n_1", Name: "test", Health: "unknown", Enabled: true}}, Generation: 3}
+}
+func (f *fakeService) SetNodesEnabled(ctx context.Context, ids []string, enabled bool) (int, error) {
+	f.lastContext = ctx
+	f.lastIDs = ids
+	f.lastEnabled = enabled
+	return f.enabledUpdated, f.err
 }
 func (f *fakeService) Subscriptions() []domain.SubscriptionInfo { return nil }
+func (f *fakeService) RefreshSubscriptions(ctx context.Context, ids []string) (domain.SubscriptionBatch, error) {
+	f.lastContext = ctx
+	f.lastIDs = ids
+	batch := f.batch
+	if batch.Subscriptions == nil {
+		batch.Subscriptions = []domain.SubscriptionInfo{}
+	}
+	return batch, f.err
+}
+func (f *fakeService) DeleteSubscriptions(ctx context.Context, ids []string) (int, error) {
+	f.lastContext = ctx
+	f.lastIDs = ids
+	return f.deletedCount, f.err
+}
 func (f *fakeService) Create(ctx context.Context, input domain.SubscriptionInput) (domain.MutationResult, error) {
 	f.createCalls++
 	f.lastContext = ctx
@@ -413,6 +440,125 @@ func TestErrorMappingPreservesDetails(t *testing.T) {
 	}
 }
 
+func TestNodesEnabledRoute(t *testing.T) {
+	f := &fakeService{enabledUpdated: 3}
+	h := New(f, config.Config{APIToken: "secret"})
+	w := request(h, http.MethodPost, "/api/nodes/enabled", `{"ids":["n_1","n_2","n_3"],"enabled":false}`, "Bearer wrong")
+	if w.Code != http.StatusUnauthorized || f.lastContext != nil {
+		t.Fatalf("unauthorized disable reached service: %d", w.Code)
+	}
+	w = request(h, http.MethodPost, "/api/nodes/enabled", `{"ids":["n_1","n_2","n_3"],"enabled":false}`, "Bearer secret")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"updated":3}` {
+		t.Fatalf("disable: %d %s", w.Code, w.Body.String())
+	}
+	if !reflect.DeepEqual(f.lastIDs, []string{"n_1", "n_2", "n_3"}) || f.lastEnabled || f.lastContext == nil {
+		t.Fatalf("disable input: ids=%v enabled=%v", f.lastIDs, f.lastEnabled)
+	}
+	f = &fakeService{}
+	h = New(f, config.Config{APIToken: "secret"})
+	w = request(h, http.MethodPost, "/api/nodes/enabled", `{"ids":[],"enabled":true}`, "Bearer secret")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"updated":0}` {
+		t.Fatalf("empty selection: %d %s", w.Code, w.Body.String())
+	}
+	// Unknown IDs are not the API layer's concern; they pass through and the
+	// service decides whether to ignore them.
+	w = request(h, http.MethodPost, "/api/nodes/enabled", `{"ids":["n_missing"],"enabled":true}`, "Bearer secret")
+	if w.Code != http.StatusOK || !reflect.DeepEqual(f.lastIDs, []string{"n_missing"}) {
+		t.Fatalf("unknown IDs: %d %v", w.Code, f.lastIDs)
+	}
+	// Omitting enabled must not silently disable the selection.
+	f.lastContext = nil
+	for _, body := range []string{"", `[]`, `{"ids":`, `{"ids":["n_1"]}`, `{"ids":["n_1"],"enabled":"yes"}`} {
+		w = request(h, http.MethodPost, "/api/nodes/enabled", body, "Bearer secret")
+		if w.Code != http.StatusBadRequest || f.lastContext != nil {
+			t.Fatalf("body %q: status=%d body=%s", body, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestSubscriptionRefreshBatchRoute(t *testing.T) {
+	f := &fakeService{batch: domain.SubscriptionBatch{Subscriptions: []domain.SubscriptionInfo{{ID: "s_1", Name: "kept"}}}}
+	h := New(f, config.Config{})
+	w := request(h, http.MethodPost, "/api/subscriptions/refresh", `{"ids":["s_1","s_missing"]}`, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("refresh: %d %s", w.Code, w.Body.String())
+	}
+	if !reflect.DeepEqual(f.lastIDs, []string{"s_1", "s_missing"}) {
+		t.Fatalf("refresh input: %v", f.lastIDs)
+	}
+	var batch domain.SubscriptionBatch
+	if err := json.Unmarshal(w.Body.Bytes(), &batch); err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Subscriptions) != 1 || batch.Subscriptions[0].ID != "s_1" || batch.Errors != nil {
+		t.Fatalf("clean batch: %+v %s", batch, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "errors") {
+		t.Fatalf("errors must be omitted when nothing failed: %s", w.Body.String())
+	}
+	f = &fakeService{batch: domain.SubscriptionBatch{Subscriptions: []domain.SubscriptionInfo{}, Errors: []string{"s_2: subscription fetch failed"}}}
+	h = New(f, config.Config{})
+	w = request(h, http.MethodPost, "/api/subscriptions/refresh", `{"ids":["s_2"]}`, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"errors":["s_2: subscription fetch failed"]`) || !strings.Contains(w.Body.String(), `"subscriptions":[]`) {
+		t.Fatalf("failed batch stays a warning at HTTP 200: %d %s", w.Code, w.Body.String())
+	}
+	f.lastContext = nil
+	for _, body := range []string{"", `[]`, `{"ids":`, `{"ids":[3]}`} {
+		w = request(h, http.MethodPost, "/api/subscriptions/refresh", body, "")
+		if w.Code != http.StatusBadRequest || f.lastContext != nil {
+			t.Fatalf("body %q: status=%d", body, w.Code)
+		}
+	}
+}
+
+func TestSubscriptionDeleteBatchRoute(t *testing.T) {
+	f := &fakeService{deletedCount: 2}
+	h := New(f, config.Config{})
+	w := request(h, http.MethodPost, "/api/subscriptions/delete", `{"ids":["s_1","s_2","s_missing"]}`, "")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"deleted":2}` {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	if !reflect.DeepEqual(f.lastIDs, []string{"s_1", "s_2", "s_missing"}) {
+		t.Fatalf("delete input: %v", f.lastIDs)
+	}
+	// A failing delete surfaces through the shared error mapping like the
+	// single-item DELETE does.
+	f = &fakeService{err: &domain.Error{Code: "storage_failed", Message: "database unavailable"}}
+	h = New(f, config.Config{})
+	w = request(h, http.MethodPost, "/api/subscriptions/delete", `{"ids":["s_1"]}`, "")
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "database unavailable") {
+		t.Fatalf("failed delete: %d %s", w.Code, w.Body.String())
+	}
+	f.lastContext = nil
+	for _, body := range []string{"", `[]`, `{"ids":`, `{"ids":[3]}`} {
+		w = request(h, http.MethodPost, "/api/subscriptions/delete", body, "")
+		if w.Code != http.StatusBadRequest || f.lastContext != nil {
+			t.Fatalf("body %q: status=%d", body, w.Code)
+		}
+	}
+}
+
+func TestBatchSubscriptionRoutesRequireAuthentication(t *testing.T) {
+	for _, tc := range []struct {
+		path, body string
+	}{
+		{"/api/nodes/enabled", `{"ids":["n_1"],"enabled":true}`},
+		{"/api/subscriptions/refresh", `{"ids":["s_1"]}`},
+		{"/api/subscriptions/delete", `{"ids":["s_1"]}`},
+	} {
+		f := &fakeService{}
+		h := New(f, config.Config{APIToken: "secret"})
+		w := request(h, http.MethodPost, tc.path, tc.body, "Bearer wrong")
+		if w.Code != http.StatusUnauthorized || f.lastContext != nil {
+			t.Fatalf("%s: unauthorized request reached service: %d", tc.path, w.Code)
+		}
+		w = request(h, http.MethodPost, tc.path, tc.body, "Bearer secret")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestRouteErrorsDoNotRedirectAndPreserveAllow(t *testing.T) {
 	h := New(&fakeService{}, config.Config{})
 	for _, tc := range []struct {
@@ -428,6 +574,11 @@ func TestRouteErrorsDoNotRedirectAndPreserveAllow(t *testing.T) {
 		{http.MethodGet, "/api/nodes/n_1/latency", 405, "POST"},
 		{http.MethodGet, "/api/nodes/n_1/ip-check", 405, "POST"},
 		{http.MethodGet, "/api/nodes/probe", 405, "POST"},
+		{http.MethodGet, "/api/nodes/enabled", 405, "POST"},
+		// The PATCH and DELETE wildcard also matches these paths, so gin lists
+		// every method that could still handle them.
+		{http.MethodGet, "/api/subscriptions/refresh", 405, "POST, PATCH, DELETE"},
+		{http.MethodGet, "/api/subscriptions/delete", 405, "POST, PATCH, DELETE"},
 		{http.MethodGet, "/api/missing", 404, ""},
 		{http.MethodGet, "/api/nodes/", 404, ""},
 	} {

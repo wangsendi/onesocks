@@ -54,7 +54,7 @@ func TestSQLiteReopenPreservesSubscriptionsAndSettings(t *testing.T) {
 		"foreign_keys": 1,
 		"busy_timeout": 5000,
 		"synchronous":  2,
-		"user_version": 4,
+		"user_version": 5,
 	} {
 		var got int
 		if err := s.db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
@@ -201,6 +201,80 @@ func TestSQLiteNodeIDsAndLastNamedEntryWins(t *testing.T) {
 	}
 	if updatedID != ids[first.ID] {
 		t.Fatalf("configuration update changed node ID from %q to %q", ids[first.ID], updatedID)
+	}
+}
+
+func TestSQLiteNodeEnableFlagsSurviveNodeRebuildsAndReopen(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), Filename)
+	s := openTestStore(t, path)
+	sub := testSubscription("s_flags", "Flags")
+	if err := s.Put(ctx, 1, sub); err != nil {
+		t.Fatal(err)
+	}
+	first := domain.NodeID(sub.ID, sub.Nodes[0].Name)
+	second := domain.NodeID(sub.ID, sub.Nodes[1].Name)
+	assertDisabledNodes(t, s, map[string]bool{})
+	// Blank IDs are skipped, and unknown IDs persist harmlessly in case the
+	// node identity reappears. Collapsing duplicates is the service's job.
+	updated, err := s.SetNodesEnabled(ctx, 2, []string{first, " ", "n_unknown"}, false)
+	if err != nil || updated != 2 {
+		t.Fatalf("disable updated=%d error=%v", updated, err)
+	}
+	assertDisabledNodes(t, s, map[string]bool{first: true, "n_unknown": true})
+	// A refresh rebuilds the node rows through Put; the flag must survive it.
+	if err := s.Put(ctx, 3, sub); err != nil {
+		t.Fatal(err)
+	}
+	assertDisabledNodes(t, s, map[string]bool{first: true, "n_unknown": true})
+	updated, err = s.SetNodesEnabled(ctx, 4, []string{first, second}, true)
+	if err != nil || updated != 2 {
+		t.Fatalf("enable updated=%d error=%v", updated, err)
+	}
+	assertDisabledNodes(t, s, map[string]bool{"n_unknown": true})
+	updated, err = s.SetNodesEnabled(ctx, 5, nil, false)
+	if err != nil || updated != 0 {
+		t.Fatalf("empty batch updated=%d error=%v", updated, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, path)
+	assertDisabledNodes(t, s, map[string]bool{"n_unknown": true})
+}
+
+func TestSQLiteVersionFourUpgradeCreatesNodeSettings(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), Filename)
+	s := openTestStore(t, path)
+	sub := testSubscription("s_existing", "Existing")
+	if err := s.Put(ctx, 7, sub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("DROP TABLE node_settings; PRAGMA user_version = 4;"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, path)
+	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
+		t.Fatalf("schema version=%d error=%v", version, err)
+	}
+	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
+	if _, err := s.SetNodesEnabled(ctx, 8, []string{id}, false); err != nil {
+		t.Fatalf("migrated database did not accept node settings: %v", err)
+	}
+	assertDisabledNodes(t, s, map[string]bool{id: true})
+}
+
+func assertDisabledNodes(t *testing.T, s *Store, want map[string]bool) {
+	t.Helper()
+	got, err := s.DisabledNodeIDs(context.Background())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("disabled nodes=%v want=%v error=%v", got, want, err)
 	}
 }
 

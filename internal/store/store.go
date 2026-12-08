@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -91,9 +92,9 @@ func (s *Store) initialize() error {
 		return err
 	}
 	switch version {
-	case 4:
+	case 5:
 		return nil
-	case 0, 2, 3:
+	case 0, 2, 3, 4:
 	default:
 		return fmt.Errorf("unsupported database schema version: %d", version)
 	}
@@ -109,9 +110,18 @@ func (s *Store) initialize() error {
 			statement = `ALTER TABLE nodes ADD COLUMN latency_json TEXT;
 				ALTER TABLE nodes ADD COLUMN ip_check_json TEXT;`
 		}
-		statement += `ALTER TABLE subscriptions ADD COLUMN traffic_json TEXT;
-			PRAGMA user_version = 4;`
+		// Version 4 already carries the traffic column; only older layouts
+		// need it before the node settings table is appended below.
+		if version == 2 || version == 3 {
+			statement += `ALTER TABLE subscriptions ADD COLUMN traffic_json TEXT;`
+		}
 	}
+	statement += `
+		CREATE TABLE IF NOT EXISTS node_settings (
+			node_id  TEXT PRIMARY KEY NOT NULL,
+			enabled  INTEGER NOT NULL DEFAULT 1
+		);
+		PRAGMA user_version = 5;`
 	if _, err := tx.Exec(statement); err != nil {
 		return err
 	}
@@ -304,6 +314,53 @@ func (s *Store) Delete(ctx context.Context, generation uint64, id string) error 
 		_, err := tx.ExecContext(ctx, "DELETE FROM subscriptions WHERE id = ?", id)
 		return err
 	})
+}
+
+// SetNodesEnabled stores the enable flag for the supplied node IDs in the
+// node_settings side table, which subscription refreshes never rewrite. The
+// upsert is idempotent and blind: unknown IDs persist harmlessly and become
+// meaningful again if a node with that identity reappears. Blank IDs are
+// skipped and the returned count covers the IDs that were written.
+func (s *Store) SetNodesEnabled(ctx context.Context, generation uint64, ids []string, enabled bool) (int, error) {
+	var updated int
+	err := s.write(ctx, generation, func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO node_settings (node_id, enabled) VALUES (?, ?)
+			ON CONFLICT(node_id) DO UPDATE SET enabled = excluded.enabled`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, id := range ids {
+			if strings.TrimSpace(id) == "" {
+				continue
+			}
+			if _, err := stmt.ExecContext(ctx, id, enabled); err != nil {
+				return err
+			}
+			updated++
+		}
+		return nil
+	})
+	return updated, err
+}
+
+// DisabledNodeIDs returns the set of node IDs whose enable flag is off. IDs
+// missing from the table are enabled by default.
+func (s *Store) DisabledNodeIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT node_id FROM node_settings WHERE enabled = 0")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	disabled := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		disabled[id] = true
+	}
+	return disabled, rows.Err()
 }
 
 func (s *Store) write(ctx context.Context, generation uint64, change func(*sql.Tx) error) error {

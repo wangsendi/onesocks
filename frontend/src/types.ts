@@ -80,6 +80,9 @@ export interface NodeInfo {
   name: string;
   protocol: string;
   subscription_id: string;
+  // Backend contract: every /api/nodes item carries the enabled flag. The store
+  // normalizes a missing flag to true so an older feed keeps nodes usable.
+  enabled: boolean;
   latency?: LatencyResult | null;
   ip_check?: IPCheckResult | null;
 }

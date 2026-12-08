@@ -1,5 +1,6 @@
 import { t } from "./i18n";
 import { useStore } from "./store";
+import type { SubscriptionInfo } from "./types";
 
 let onUnauthorized = (_message: string) => {};
 export function setUnauthorizedHandler(handler: (message: string) => void) {
@@ -63,4 +64,48 @@ export async function api<T = unknown>(
   }
   if (result === undefined) throw new Error(t("api.invalidJSON"));
   return result as T;
+}
+
+// Frozen batch contracts (the backend lands separately; the shapes below are
+// the agreed payloads for the multi-select operations).
+
+export interface NodesEnabledRequest {
+  ids: string[];
+  enabled: boolean;
+}
+
+export interface NodesEnabledResult {
+  updated: number;
+}
+
+export interface SubscriptionsRefreshRequest {
+  ids: string[];
+}
+
+export interface SubscriptionsRefreshResult {
+  subscriptions: SubscriptionInfo[];
+  errors: string[];
+}
+
+export interface SubscriptionsDeleteRequest {
+  ids: string[];
+}
+
+export interface SubscriptionsDeleteResult {
+  deleted: number;
+}
+
+export function requestNodesEnabled(ids: string[], enabled: boolean): Promise<NodesEnabledResult | null> {
+  const body: NodesEnabledRequest = { ids, enabled };
+  return api<NodesEnabledResult>("/api/nodes/enabled", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function requestSubscriptionsRefresh(ids: string[]): Promise<SubscriptionsRefreshResult | null> {
+  const body: SubscriptionsRefreshRequest = { ids };
+  return api<SubscriptionsRefreshResult>("/api/subscriptions/refresh", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function requestSubscriptionsDelete(ids: string[]): Promise<SubscriptionsDeleteResult | null> {
+  const body: SubscriptionsDeleteRequest = { ids };
+  return api<SubscriptionsDeleteResult>("/api/subscriptions/delete", { method: "POST", body: JSON.stringify(body) });
 }

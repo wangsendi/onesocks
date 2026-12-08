@@ -200,7 +200,7 @@ func TestSQLiteVersionThreeUpgradePreservesDiagnostics(t *testing.T) {
 	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
 	assertDiagnostics(t, s, map[string]Diagnostics{id: testDiagnostics()})
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
 		t.Fatalf("schema version=%d error=%v", version, err)
 	}
 	var traffic sql.NullString

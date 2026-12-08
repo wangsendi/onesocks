@@ -183,7 +183,10 @@ curl -H 'Authorization: Bearer YOUR_TOKEN' http://127.0.0.1:8080/api/nodes
 | PATCH | `/api/subscriptions/{id}` | 修改名称、URL 或刷新间隔 |
 | POST | `/api/subscriptions/{id}/refresh` | 刷新订阅 |
 | DELETE | `/api/subscriptions/{id}` | 删除订阅及其节点 |
+| POST | `/api/subscriptions/refresh` | 批量刷新订阅 |
+| POST | `/api/subscriptions/delete` | 批量删除订阅 |
 | GET | `/api/nodes` | 获取节点，可通过 `subscription_id` 筛选 |
+| POST | `/api/nodes/enabled` | 批量启用或禁用节点 |
 | POST | `/api/nodes/{id}/latency` | 检测 HTTP 延迟 |
 | POST | `/api/nodes/{id}/ip-check` | 检测出口 IP 和风险 |
 | POST | `/api/nodes/probe` | 流式批量检测 |
@@ -197,6 +200,8 @@ curl -N -X POST http://127.0.0.1:8080/api/nodes/probe \
 ```
 
 `kind` 可选 `latency` 或 `ip-check`。每行包含 `id` 及 `node` 或 `error`；检测失败原因也可能保存在 `node.latency.error` 或 `node.ip_check.error` 中。延迟检测限时 5 秒，IP 检测 40 秒，每次流式写入最多等待 30 秒。批量流不受普通 API 的 3 分钟总时限限制。
+
+批量接口会忽略未知或空白的 ID 而不是报错。每个节点条目都带有 `enabled` 字段。`POST /api/nodes/enabled` 写入随订阅刷新保留的节点开关：禁用的节点仍会出现在列表中（`"enabled": false`），但不再解析新的 SOCKS 会话，已建立的会话不受影响；重新启用会重建运行时。`POST /api/subscriptions/refresh` 逐个刷新订阅，失败项以 `"id: message"` 形式汇总在 `errors` 中（无失败时省略），返回的订阅条目与订阅列表结构一致。`POST /api/subscriptions/delete` 返回删除的订阅数量。
 
 订阅默认每 6 小时刷新，URL 的片段标签在保存和请求前移除。刷新失败时保留上次成功的节点。重启时恢复已保存的节点和检测结果，不强制刷新订阅。定时刷新仍以各订阅保存的上次尝试时间计算；已到期的订阅会在下一次定时检查时刷新，也可手动刷新。
 

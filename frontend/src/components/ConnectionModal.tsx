@@ -8,7 +8,7 @@ import { useStore } from "../store";
 import type { DetailPage } from "../store";
 import type { IPInfo, IPReport, NodeInfo } from "../types";
 import { connectionValues, copyText, countryName, dateTime, nodeName, probePending, scoreText, sourceName } from "../utils";
-import { LabeledField, ProtocolTag } from "./ui";
+import { LabeledField, NodeMetricCell, ProtocolTag } from "./ui";
 
 const verdictKeys: Record<string, MsgKey> = {
   clean: "verdict.clean",
@@ -244,15 +244,23 @@ export default function ConnectionModal() {
       {node && (
         <>
           <div style={{ paddingBlock: "16px 14px", borderBottom: "1px solid " + token.colorBorderSecondary }}>
-            <Typography.Title level={4} style={{ marginTop: 6, overflowWrap: "anywhere" }}>
+            <Typography.Title level={4} style={{ margin: 0, overflowWrap: "anywhere" }}>
               {nodeName(state, node)}
             </Typography.Title>
-            <Space wrap size={10} style={{ marginTop: 10 }}>
+            <Flex wrap align="center" gap={10} style={{ marginTop: 10 }}>
               <ProtocolTag label={node.protocol.toUpperCase()} />
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              <Typography.Text
+                type="secondary"
+                ellipsis={{ tooltip: sourceName(state, node.subscription_id) }}
+                style={{ fontSize: 12, minWidth: 0, maxWidth: 240 }}
+              >
                 {sourceName(state, node.subscription_id)}
               </Typography.Text>
-            </Space>
+              <Flex wrap align="center" gap={14} style={{ marginInlineStart: "auto" }}>
+                <NodeMetricCell state={state} node={node} kind="latency" label={t("col.latency")} />
+                <NodeMetricCell state={state} node={node} kind="ip-check" label={t("col.score")} />
+              </Flex>
+            </Flex>
           </div>
           <Tabs
             activeKey={state.detailPage}
@@ -263,14 +271,6 @@ export default function ConnectionModal() {
                 label: t("detail.tabConnection"),
                 children: (
                   <div>
-                    <LabeledField label={t("detail.username")} style={{ marginTop: 12 }}>
-                      <Space.Compact block>
-                        <Input ref={usernameRef as never} value={node.username} readOnly spellCheck={false} style={{ fontFamily: "ui-monospace, monospace", fontSize: 12 }} />
-                        <Button type="text" onClick={() => void copyText(node.username, t("label.username"), setHintState, usernameRef.current?.nativeElement)}>
-                          {t("detail.copy")}
-                        </Button>
-                      </Space.Compact>
-                    </LabeledField>
                     <LabeledField label={t("detail.address")} style={{ marginTop: 12 }}>
                       <Input
                         value={state.socksAddress}
@@ -280,6 +280,14 @@ export default function ConnectionModal() {
                         spellCheck={false}
                         onChange={(event) => useStore.getState().setSocksAddress(event.target.value)}
                       />
+                    </LabeledField>
+                    <LabeledField label={t("detail.username")} style={{ marginTop: 12 }}>
+                      <Space.Compact block>
+                        <Input ref={usernameRef as never} value={node.username} readOnly spellCheck={false} style={{ fontFamily: "ui-monospace, monospace", fontSize: 12 }} />
+                        <Button type="text" onClick={() => void copyText(node.username, t("label.username"), setHintState, usernameRef.current?.nativeElement)}>
+                          {t("detail.copy")}
+                        </Button>
+                      </Space.Compact>
                     </LabeledField>
                     <LabeledField label={t("detail.password")} style={{ marginTop: 12 }}>
                       <Input

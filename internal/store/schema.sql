@@ -26,4 +26,11 @@ CREATE TABLE nodes (
     UNIQUE (subscription_id, name)
 );
 
-PRAGMA user_version = 4;
+-- Enable flags live beside the nodes table instead of in it: every subscription
+-- refresh rebuilds the node rows, while the flag must survive them.
+CREATE TABLE node_settings (
+    node_id  TEXT PRIMARY KEY NOT NULL,
+    enabled  INTEGER NOT NULL DEFAULT 1
+);
+
+PRAGMA user_version = 5;

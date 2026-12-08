@@ -183,7 +183,10 @@ Requests and responses use JSON; list responses contain `items`. Batch probes re
 | PATCH | `/api/subscriptions/{id}` | Update name, URL, or refresh interval |
 | POST | `/api/subscriptions/{id}/refresh` | Refresh a subscription |
 | DELETE | `/api/subscriptions/{id}` | Delete a subscription and its nodes |
+| POST | `/api/subscriptions/refresh` | Refresh subscriptions in bulk |
+| POST | `/api/subscriptions/delete` | Delete subscriptions in bulk |
 | GET | `/api/nodes` | List nodes; optional `subscription_id` filter |
+| POST | `/api/nodes/enabled` | Enable or disable nodes in bulk |
 | POST | `/api/nodes/{id}/latency` | Probe HTTP latency |
 | POST | `/api/nodes/{id}/ip-check` | Probe exit IP and risk |
 | POST | `/api/nodes/probe` | Stream batch probe results |
@@ -197,6 +200,8 @@ curl -N -X POST http://127.0.0.1:8080/api/nodes/probe \
 ```
 
 `kind` is `latency` or `ip-check`. Each line contains `id` and either `node` or `error`; probe failures can also appear in `node.latency.error` or `node.ip_check.error`. Latency probes have a 5-second limit, IP probes 40 seconds, and each stream write 30 seconds. Batch streams are exempt from the normal 3-minute API deadline.
+
+Batch endpoints ignore unknown or blank IDs instead of failing. Every node item carries `enabled`. `POST /api/nodes/enabled` stores a per-node flag that survives subscription refreshes: disabled nodes stay listed with `"enabled": false`, but stop resolving new SOCKS sessions while sessions that already hold a lease keep running; re-enabling rebuilds the runtime. `POST /api/subscriptions/refresh` refreshes each subscription sequentially, reports failures as `"id: message"` entries in `errors` (omitted when nothing failed), and returns each affected subscription in the same shape as the subscription list. `POST /api/subscriptions/delete` returns the number of removed subscriptions.
 
 Subscriptions refresh every 6 hours unless configured otherwise. URL fragments are removed before storage and fetching. Failed refreshes preserve the last successful nodes. Restarting restores saved nodes and probe results without forcing a subscription refresh. Scheduled refreshes continue from each subscription's saved last attempt time; overdue subscriptions refresh on the next scheduler tick. Manual refresh remains available.
 

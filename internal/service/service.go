@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +38,7 @@ type Manager struct {
 	refreshWake chan struct{}
 	state       store.State
 	active      *generation
+	disabled    map[string]bool
 	diagnostics map[string]*nodeDiagnostics
 	latencyURL  string
 	ipCheckURL  string
@@ -76,6 +78,9 @@ func New(ctx context.Context, options Options) (_ *Manager, err error) {
 	m.state, err = database.Load(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if m.disabled, err = database.DisabledNodeIDs(ctx); err != nil {
+		return nil, fmt.Errorf("restore node settings: %w", err)
 	}
 	diagnostics, err := database.LoadDiagnostics(ctx)
 	if err != nil {
@@ -142,6 +147,22 @@ func find(s store.State, id string) int {
 	return slices.IndexFunc(s.Subscriptions, func(sub store.Subscription) bool { return sub.ID == id })
 }
 
+// cleanIDs trims the supplied IDs, drops blanks and collapses duplicates so
+// batch operations ignore malformed entries and process each ID once.
+func cleanIDs(ids []string) []string {
+	cleaned := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		cleaned = append(cleaned, id)
+	}
+	return cleaned
+}
+
 func (m *Manager) commit(ctx context.Context, s store.State, changedID string) error {
 	if ctx.Err() != nil || m.ctx.Err() != nil {
 		return coded("canceled", "request canceled")
@@ -164,6 +185,14 @@ func (m *Manager) commit(ctx context.Context, s store.State, changedID string) e
 		g.close()
 		return coded("storage_failed", "could not persist subscription state: "+err.Error())
 	}
+	m.publish(s, g)
+	return nil
+}
+
+// publish swaps in a freshly built generation and retires the previous one.
+// Callers must run between begin and end so only one candidate is built at a
+// time; a candidate that failed to persist is closed by the caller instead.
+func (m *Manager) publish(s store.State, g *generation) {
 	m.mu.Lock()
 	old := m.active
 	m.track(g)
@@ -173,7 +202,6 @@ func (m *Manager) commit(ctx context.Context, s store.State, changedID string) e
 	m.mu.Unlock()
 	m.wakeScheduler()
 	old.retire(m.options.DrainTimeout)
-	return nil
 }
 
 func (m *Manager) build(s store.State) (*generation, error) {
@@ -201,14 +229,22 @@ func (m *Manager) build(s store.State) (*generation, error) {
 			}
 			id := domain.NodeID(sub.ID, spec.Name)
 			name := sub.Name + "-" + spec.Name
-			alias(name, id)
-			nodes = append(nodes, engine.Node{ID: id, Outbound: spec.Outbound})
-			g.nodes = append(g.nodes, domain.NodeInfo{ID: id, Username: id, Name: name, Protocol: outbound.Type, SubscriptionID: sub.ID, Health: "unknown", Outbound: spec.Outbound})
+			// Disabled nodes stay listed with Enabled=false but leave the
+			// runtime: they are absent from the engine and their usernames
+			// stop resolving.
+			if !m.disabled[id] {
+				alias(name, id)
+				nodes = append(nodes, engine.Node{ID: id, Outbound: spec.Outbound})
+			}
+			g.nodes = append(g.nodes, domain.NodeInfo{ID: id, Username: id, Name: name, Protocol: outbound.Type, SubscriptionID: sub.ID, Health: "unknown", Enabled: !m.disabled[id], Outbound: spec.Outbound})
 		}
 	}
-	// Machine IDs take precedence over display aliases.
+	// Machine IDs take precedence over display aliases, but only for nodes the
+	// runtime can actually dial.
 	for _, node := range g.nodes {
-		g.aliases[node.ID] = node.ID
+		if node.Enabled {
+			g.aliases[node.ID] = node.ID
+		}
 	}
 	slices.SortFunc(g.nodes, func(a, b domain.NodeInfo) int { return cmp.Compare(a.Name, b.Name) })
 	if len(nodes) > 0 {
@@ -245,6 +281,56 @@ func (m *Manager) Nodes(subscriptionID string) domain.NodeList {
 		}
 	}
 	return list
+}
+
+// SetNodesEnabled enables or disables the supplied nodes. Disabled nodes stay
+// visible in listings with Enabled=false, but the rebuilt runtime excludes
+// them, so their usernames stop resolving new SOCKS sessions while sessions
+// that already hold a lease keep working. Blank IDs are ignored, duplicates
+// collapse, and unknown IDs are persisted harmlessly, so the returned count is
+// the number of IDs processed rather than the number of known nodes matched.
+func (m *Manager) SetNodesEnabled(ctx context.Context, ids []string, enabled bool) (int, error) {
+	cleaned := cleanIDs(ids)
+	if len(cleaned) == 0 {
+		return 0, nil
+	}
+	if err := m.begin(ctx); err != nil {
+		return 0, err
+	}
+	defer m.end()
+	s := m.current()
+	next := make(map[string]bool, len(m.disabled)+len(cleaned))
+	for id := range m.disabled {
+		next[id] = true
+	}
+	for _, id := range cleaned {
+		if enabled {
+			delete(next, id)
+		} else {
+			next[id] = true
+		}
+	}
+	previous := m.disabled
+	m.disabled = next
+	g, err := m.build(s)
+	if err != nil {
+		m.disabled = previous
+		return 0, coded("engine_failed", "could not construct subscription outbounds: "+err.Error())
+	}
+	if ctx.Err() != nil || m.ctx.Err() != nil {
+		g.close()
+		m.disabled = previous
+		return 0, coded("canceled", "request canceled")
+	}
+	s.Generation++
+	updated, err := m.store.SetNodesEnabled(ctx, s.Generation, cleaned, enabled)
+	if err != nil {
+		g.close()
+		m.disabled = previous
+		return 0, coded("storage_failed", "could not persist node settings: "+err.Error())
+	}
+	m.publish(s, g)
+	return updated, nil
 }
 
 func (m *Manager) Status() domain.Status {

@@ -2,23 +2,29 @@ import { Flex, Tooltip, Typography, theme } from "antd";
 import type { FlexProps } from "antd";
 import type { CSSProperties, ReactNode } from "react";
 import { intlLocale, t } from "../i18n";
-import type { SubscriptionInfo } from "../types";
-import { dateTime, formatBytes } from "../utils";
+import type { StoreState } from "../store";
+import type { NodeInfo, ProbeKind, SubscriptionInfo } from "../types";
+import { dateTime, formatBytes, ipReport, nodeLatency, probePending, scoreText } from "../utils";
 
 // Shared building blocks for the two pages. Everything is plain antd plus
 // theme tokens so light and dark follow ConfigProvider automatically.
 
 // Both tables scroll their body inside the viewport; the budgets below account
 // for the fixed header, page padding, one toolbar row and the pinned pagination
-// (nodes additionally carries the probe strip, hence the larger offset).
+// (nodes additionally carries the probe strip, hence the larger offset). While
+// a batch bar is shown the tables give its height back, so the pagination never
+// overflows the viewport.
 export const NODES_TABLE_SCROLL_Y = "calc(100vh - 340px)";
+export const NODES_TABLE_SCROLL_Y_BATCH = "calc(100vh - 396px)";
 export const SUBSCRIPTIONS_TABLE_SCROLL_Y = "calc(100vh - 288px)";
+export const SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH = "calc(100vh - 344px)";
 
-// Horizontal scroll budget: the sum of the fixed column widths. Tables render
-// at the container width when it fits and only grow (with a scrollbar) below
-// this point, so cells truncate with ellipsis instead of being squeezed.
-export const NODES_TABLE_SCROLL_X = 1100;
-export const SUBSCRIPTIONS_TABLE_SCROLL_X = 1210;
+// Horizontal scroll budget: the sum of the fixed column widths, including the
+// selection checkbox column. Tables render at the container width when it fits
+// and only grow (with a scrollbar) below this point, so cells truncate with
+// ellipsis instead of being squeezed.
+export const NODES_TABLE_SCROLL_X = 1176;
+export const SUBSCRIPTIONS_TABLE_SCROLL_X = 1176;
 
 export type MetricTone = "success" | "warning" | "danger" | "secondary";
 
@@ -49,6 +55,66 @@ export function StatStrip({ children }: { children: ReactNode }) {
     <Flex wrap gap={12} align="center" style={{ margin: "12px 0 10px" }}>
       {children}
     </Flex>
+  );
+}
+
+// The batch action bar: one tinted row with the selection count followed by the
+// actions that apply to the selected rows. It adds one slim row under the
+// toolbar; the tables hand its height back through the *_BATCH scroll budgets
+// so the pinned pagination never overflows the viewport.
+export function BatchBar({ count, children }: { count: number; children: ReactNode }) {
+  const { token } = theme.useToken();
+  return (
+    <Flex
+      wrap
+      gap={8}
+      align="center"
+      style={{
+        margin: "12px 0 10px",
+        padding: "4px 12px",
+        borderRadius: token.borderRadiusLG,
+        background: token.colorInfoBg,
+        border: "1px solid " + token.colorInfoBorder,
+      }}
+    >
+      <Typography.Text strong style={{ fontSize: 13, marginInlineEnd: 4 }}>
+        {t("batch.selected", { count })}
+      </Typography.Text>
+      {children}
+    </Flex>
+  );
+}
+
+// Latency / score metric for one node, shared by the table cells and the detail
+// modal header. Tone follows the probe verdict; `title` keeps error details
+// reachable on hover without wrapping the cell. An optional label renders the
+// metric as a compact "label value" pair.
+export function NodeMetricCell({ state, node, kind, label }: { state: StoreState; node: NodeInfo; kind: ProbeKind; label?: string }) {
+  const pending = probePending(state, node.id, kind);
+  const result = kind === "latency" ? node.latency : node.ip_check;
+  const latency = nodeLatency(node);
+  const value = kind === "latency" ? (latency === null ? "—" : latency + " ms") : scoreText(ipReport(node));
+  const text = pending ? t("probe.running") : result?.error ? t("probeStatus.failed") : !result ? t("probeStatus.untested") : value;
+  const muted = pending || (!result?.error && value === "—");
+  const verdict = kind === "ip-check" && !pending ? ipReport(node)?.verdict || "" : "";
+  let tone: MetricTone | undefined;
+  if (!pending && result?.error) tone = "danger";
+  else if (muted) tone = "secondary";
+  else if (verdict === "suspicious") tone = "warning";
+  else if (verdict === "vpn_likely" || verdict === "vpn_detected") tone = "danger";
+  else if (kind === "latency" && latency !== null) tone = latency < 200 ? "success" : latency < 500 ? "warning" : "danger";
+  else if (kind === "ip-check" && !result?.error) tone = "success";
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+      {label !== undefined && (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {label}
+        </Typography.Text>
+      )}
+      <MetricText tone={tone} title={pending ? undefined : result?.error || undefined}>
+        {text}
+      </MetricText>
+    </span>
   );
 }
 
