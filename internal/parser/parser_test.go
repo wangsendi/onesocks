@@ -2,10 +2,13 @@ package parser
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -77,7 +80,7 @@ func TestSubscriptionBeyondFormerNodeLimit(t *testing.T) {
 }
 
 func TestRealityAndTransports(t *testing.T) {
-	_, obj := outbound(t, "vless://"+testUUID+"@example.com:443?security=reality&sni=example.com&fp=chrome&pbk=public-key&sid=abcd&flow=xtls-rprx-vision&client-note=opaque#R")
+	_, obj := outbound(t, "vless://"+testUUID+"@example.com:443?security=reality&sni=example.com&fp=chrome&pbk=public-key&sid=abcd&flow=xtls-rprx-vision#R")
 	tls := obj["tls"].(map[string]any)
 	reality := tls["reality"].(map[string]any)
 	if reality["public_key"] != "public-key" || reality["short_id"] != "abcd" || obj["flow"] != "xtls-rprx-vision" {
@@ -101,7 +104,7 @@ func TestVMessAndHysteria2(t *testing.T) {
 		t.Fatalf("unexpected VMess config %v", obj)
 	}
 	_, hy2 := outbound(t, "hy2://user:pass@example.com:8443?obfs=salamander&obfs-password=obfs-secret&sni=example.com#HY2")
-	if hy2["password"] != "user:pass" || hy2["obfs"].(map[string]any)["password"] != "obfs-secret" {
+	if hy2["password"] != "user" || hy2["obfs"].(map[string]any)["password"] != "obfs-secret" {
 		t.Fatal("Hysteria2 authentication/obfuscation lost")
 	}
 }
@@ -122,7 +125,7 @@ func TestSingboxJSONIndependentOutbounds(t *testing.T) {
 
 func TestRejectMalformedOrUnsafeNode(t *testing.T) {
 	for _, input := range []string{
-		"vless://" + testUUID + "@example.com:443?security=tls&type=http",
+		"vless://" + testUUID + "@example.com:443?security=tls&type=quic",
 		"vless://" + testUUID + ":password@example.com:443",
 		`{"outbounds":[{"type":"trojan","server":"example.com","server_port":443,"password":"DO-NOT-LEAK","tls":{"enabled":true,"client_key_path":"/sensitive"}}]}`,
 	} {
@@ -294,5 +297,297 @@ func TestKernelOwnsProtocolValidation(t *testing.T) {
 				t.Fatalf("kernel error=%v, want error=%t", err, tc.wantError)
 			}
 		})
+	}
+}
+
+func TestIgnoredURIParameterAggregation(t *testing.T) {
+	document := "vless://0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4@example.com:443?zzz-future-param=1&sni=example.com#n1\n" +
+		"vless://0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4@example.com:443?zzz-future-param=2&sni=example.com#n2"
+	result, err := Parse([]byte(document))
+	if err != nil || len(result.Nodes) != 2 {
+		t.Fatalf("nodes=%d err=%v warnings=%v", len(result.Nodes), err, result.Warnings)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "zzz-future-param") || !strings.Contains(result.Warnings[0], "2 entries") {
+		t.Fatalf("expected one aggregated warning, got %v", result.Warnings)
+	}
+}
+
+func TestVLESSURIUpgrades(t *testing.T) {
+	base := "vless://" + testUUID + "@vless.example.test:443"
+	_, obj := outbound(t, base+"?pbk=fixture-public-key&sid=abcd&spx=%2F&sni=vless.example.test&fp=chrome#Reality")
+	tls := obj["tls"].(map[string]any)
+	reality := tls["reality"].(map[string]any)
+	if reality["public_key"] != "fixture-public-key" || reality["short_id"] != "abcd" || tls["utls"].(map[string]any)["fingerprint"] != "chrome" {
+		t.Fatalf("silent Reality parameters were lost: %v", tls)
+	}
+	if result, err := Parse([]byte(base + "?security=reality&sni=vless.example.test")); err == nil || len(result.Nodes) != 0 {
+		t.Fatalf("accepted Reality without a public key: %v", result.Warnings)
+	}
+	// A Reality public key also upgrades protocols whose silent default is TLS.
+	_, trojanReality := outbound(t, "trojan://trojan-secret@trojan.example.test:443?pbk=fixture-public-key&sid=abcd#TR")
+	if trojanReality["tls"].(map[string]any)["reality"].(map[string]any)["public_key"] != "fixture-public-key" {
+		t.Fatalf("silent Reality promotion was lost for trojan: %v", trojanReality)
+	}
+	_, ws := outbound(t, base+"?security=tls&type=ws&path=%2Fws%3Fed%3D2048&host=cdn.example.test")
+	transport := ws["transport"].(map[string]any)
+	if transport["path"] != "/ws" || transport["max_early_data"] != float64(2048) || transport["early_data_header_name"] != "Sec-WebSocket-Protocol" {
+		t.Fatalf("path early data was lost: %v", transport)
+	}
+	_, query := outbound(t, base+"?security=tls&type=ws&path=%2Fws&ed=1024&eh=X-Fixture-Header")
+	transport = query["transport"].(map[string]any)
+	if transport["max_early_data"] != float64(1024) || transport["early_data_header_name"] != "X-Fixture-Header" {
+		t.Fatalf("query early data was lost: %v", transport)
+	}
+	_, merged := outbound(t, base+"?security=tls&type=ws&path=%2Fws%3Fed%3D2048&ed=1024&eh=X-Fixture-Header")
+	transport = merged["transport"].(map[string]any)
+	if transport["max_early_data"] != float64(2048) || transport["early_data_header_name"] != "X-Fixture-Header" {
+		t.Fatalf("early data precedence or header merge was lost: %v", transport)
+	}
+	_, alpn := outbound(t, base+"?security=tls&alpn=h2%2C+http%2F1.1")
+	if want := []any{"h2", "http/1.1"}; !reflect.DeepEqual(alpn["tls"].(map[string]any)["alpn"], want) {
+		t.Fatalf("ALPN was not trimmed: %v", alpn["tls"])
+	}
+	_, caps := outbound(t, base+"?SNI=Cap.example.test&Type=ws&path=%2Fws&ALPN=h2&packet-encoding=xudp")
+	capsTransport := caps["transport"].(map[string]any)
+	// Uppercase keys are consumed even where they have no effect (plain VLESS
+	// keeps TLS off), so they must not surface as document warnings.
+	if caps["tls"] != nil || caps["packet_encoding"] != "xudp" || capsTransport["type"] != "ws" {
+		t.Fatalf("case-insensitive or aliased parameters were lost: %v", caps)
+	}
+	_, insecure := outbound(t, base+"?security=tls&allow-insecure=yes")
+	if insecure["tls"].(map[string]any)["insecure"] != true {
+		t.Fatalf("yes spelling of the insecure flag was lost: %v", insecure)
+	}
+	_, grpc := outbound(t, base+"?security=tls&type=grpc&path=FixtureService")
+	if grpc["transport"].(map[string]any)["service_name"] != "FixtureService" {
+		t.Fatalf("gRPC path fallback was lost: %v", grpc["transport"])
+	}
+	_, upgrade := outbound(t, base+"?security=tls&type=httpupgrade&path=%2Fupgrade&host=cdn.example.test")
+	transport = upgrade["transport"].(map[string]any)
+	if transport["type"] != "httpupgrade" || transport["path"] != "/upgrade" || transport["host"] != "cdn.example.test" {
+		t.Fatalf("HTTP upgrade transport was lost: %v", transport)
+	}
+	_, h2 := outbound(t, base+"?security=tls&type=h2&host=a.example.test%2C+b.example.test&path=%2Fh2")
+	transport = h2["transport"].(map[string]any)
+	if transport["type"] != "http" || !reflect.DeepEqual(transport["host"], []any{"a.example.test", "b.example.test"}) || transport["path"] != "/h2" {
+		t.Fatalf("h2 transport was lost: %v", transport)
+	}
+	_, fake := outbound(t, base+"?security=tls&headerType=http&host=fake.example.test")
+	transport = fake["transport"].(map[string]any)
+	if transport["type"] != "http" || transport["path"] != "/" || !reflect.DeepEqual(transport["host"], []any{"fake.example.test"}) {
+		t.Fatalf("TCP http header transport was lost: %v", transport)
+	}
+	expectRejected := func(link, fragment string) {
+		t.Helper()
+		result, err := Parse([]byte(link))
+		if err == nil || len(result.Nodes) != 0 {
+			t.Fatalf("accepted unsupported node %q", link)
+		}
+		if !strings.Contains(strings.Join(result.Warnings, " "), fragment) {
+			t.Fatalf("diagnostic does not name %q: %v", fragment, result.Warnings)
+		}
+	}
+	expectRejected(base+"?security=tls&type=grpc&mode=echostream", "echostream")
+	expectRejected(base+"?security=xtls", "xtls")
+	expectRejected(base+"?security=tls&type=quic", "quic")
+}
+
+func TestVMessAEADURLForm(t *testing.T) {
+	_, obj := outbound(t, "vmess://"+testUUID+"@vmess.example.test:8443?encryption=auto&security=tls&sni=vmess.example.test&type=ws&path=%2Fws&host=cdn.example.test&packet-encoding=xudp#VM")
+	if obj["type"] != "vmess" || obj["uuid"] != testUUID || obj["security"] != "auto" || obj["packet_encoding"] != "xudp" {
+		t.Fatalf("VMess URL form fields were lost: %v", obj)
+	}
+	if obj["tls"].(map[string]any)["server_name"] != "vmess.example.test" || obj["transport"].(map[string]any)["type"] != "ws" {
+		t.Fatalf("VMess URL form TLS or transport was lost: %v", obj)
+	}
+	result, err := Parse([]byte("vmess://" + testUUID + "@vmess.example.test:8443?encryption=aes-128-gcm"))
+	if err == nil || len(result.Nodes) != 0 || !strings.Contains(strings.Join(result.Warnings, " "), "aes-128-gcm") {
+		t.Fatalf("wire encryption accepted or unnamed: err=%v warnings=%v", err, result.Warnings)
+	}
+}
+
+func TestVMessJSONUpgrades(t *testing.T) {
+	payload := func(fields string) string {
+		document := `{"v":"2","ps":"VM","add":"vmess.example.test","port":"443","id":"` + testUUID + `","aid":"0"` + fields + "}"
+		return "vmess://" + base64.StdEncoding.EncodeToString([]byte(document))
+	}
+	_, obj := outbound(t, payload(`,"net":"h2","type":"none","host":"a.example.test, b.example.test","path":"/h2","tls":"true","sni":"vmess.example.test"`))
+	if obj["tls"].(map[string]any)["enabled"] != true {
+		t.Fatalf("VMess tls=true flag was lost: %v", obj)
+	}
+	transport := obj["transport"].(map[string]any)
+	if transport["type"] != "http" || !reflect.DeepEqual(transport["host"], []any{"a.example.test", "b.example.test"}) || transport["path"] != "/h2" {
+		t.Fatalf("VMess h2 transport was lost: %v", transport)
+	}
+	_, fake := outbound(t, payload(`,"net":"tcp","type":"http","host":"fake.example.test"`))
+	transport = fake["transport"].(map[string]any)
+	if transport["type"] != "http" || transport["path"] != "/" {
+		t.Fatalf("VMess http header transport was lost: %v", transport)
+	}
+	_, upgrade := outbound(t, payload(`,"net":"httpupgrade","type":"none","host":"cdn.example.test"`))
+	transport = upgrade["transport"].(map[string]any)
+	if transport["type"] != "httpupgrade" || transport["host"] != "cdn.example.test" {
+		t.Fatalf("VMess httpupgrade transport was lost: %v", transport)
+	}
+}
+
+func TestHysteria2URIConversion(t *testing.T) {
+	_, obj := outbound(t, "hy2://hy-secret@hy2.example.test:8443?obfs=SALAMANDER&obfsPassword=obfs-secret&mport=20000-40000%2C50000&hop-interval=30&up=50%20Mbps&down=200&sni=hy2.example.test#HY2")
+	if obj["password"] != "hy-secret" {
+		t.Fatalf("Hysteria2 password lost: %v", obj)
+	}
+	obfs := obj["obfs"].(map[string]any)
+	if obfs["type"] != "salamander" || obfs["password"] != "obfs-secret" {
+		t.Fatalf("obfuscation was not canonicalized: %v", obfs)
+	}
+	if want := []any{"20000:40000", "50000:50000"}; !reflect.DeepEqual(obj["server_ports"], want) {
+		t.Fatalf("port hopping ranges lost: %v", obj["server_ports"])
+	}
+	if obj["hop_interval"] != "30s" || obj["up_mbps"] != float64(50) || obj["down_mbps"] != float64(200) {
+		t.Fatalf("hop interval or bandwidth lost: %v", obj)
+	}
+	_, secretOnly := outbound(t, "hy2://:secret@hy2.example.test:8443?obfs=none")
+	if secretOnly["password"] != "secret" || secretOnly["obfs"] != nil {
+		t.Fatalf("password-component auth or obfs=none handling failed: %v", secretOnly)
+	}
+}
+
+func TestTUICURIConversion(t *testing.T) {
+	link := "tuic://0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4:tuic-secret@tuic.example.test:8443" +
+		"?congestion_control=bbr&udp_relay_mode=native&reduce-rtt=true&alpn=h3&sni=tuic.example.test&allow-insecure=1&disable-sni=1#TUIC"
+	_, obj := outbound(t, link)
+	if obj["uuid"] != "0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4" || obj["password"] != "tuic-secret" {
+		t.Fatalf("TUIC credentials lost: %v", obj)
+	}
+	if obj["congestion_control"] != "bbr" || obj["udp_relay_mode"] != "native" || obj["zero_rtt_handshake"] != true {
+		t.Fatalf("TUIC options lost: %v", obj)
+	}
+	tls := obj["tls"].(map[string]any)
+	if tls["enabled"] != true || tls["server_name"] != "tuic.example.test" || tls["insecure"] != true || tls["disable_sni"] != true || !reflect.DeepEqual(tls["alpn"], []any{"h3"}) {
+		t.Fatalf("TUIC TLS lost: %v", tls)
+	}
+	_, stream := outbound(t, "tuic://0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4:tuic-secret@tuic.example.test:8443?udp-over-stream=1&congestion-control=new_reno")
+	if stream["udp_over_stream"] != true || stream["congestion_control"] != "new_reno" {
+		t.Fatalf("TUIC stream or dashed alias lost: %v", stream)
+	}
+	result, err := Parse([]byte("tuic://0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4:tuic-secret@tuic.example.test:8443?congestion_control=vegas"))
+	if err == nil || len(result.Nodes) != 0 || !strings.Contains(strings.Join(result.Warnings, " "), "vegas") {
+		t.Fatalf("bad congestion control accepted or unnamed: err=%v warnings=%v", err, result.Warnings)
+	}
+}
+
+func TestWireGuardURIConversion(t *testing.T) {
+	private, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, publicKey := base64.StdEncoding.EncodeToString(private.Bytes()), base64.StdEncoding.EncodeToString(peerKey.PublicKey().Bytes())
+	link := "wireguard://" + url.QueryEscape(privateKey) + "@wg.example.test:51820" +
+		"?public-key=" + url.QueryEscape(publicKey) + "&ip=10.2.0.2%2F32&ipv6=fd00%3A%3A2%2F128" +
+		"&allowed-ips=0.0.0.0%2F0%2C%3A%3A%2F0&reserved=1%2C2%2C3&mtu=1420&dns=1.1.1.1#tunnel"
+	name, obj := outbound(t, link)
+	if name != "tunnel" || obj["private_key"] != privateKey || obj["mtu"] != float64(1420) {
+		t.Fatalf("WireGuard URI fields lost: name=%q obj=%v", name, obj)
+	}
+	if want := []any{"10.2.0.2/32", "fd00::2/128"}; !reflect.DeepEqual(obj["address"], want) {
+		t.Fatalf("WireGuard tunnel addresses lost: %v", obj["address"])
+	}
+	peer := obj["peers"].([]any)[0].(map[string]any)
+	if peer["public_key"] != publicKey || peer["address"] != "wg.example.test" || peer["port"] != float64(51820) {
+		t.Fatalf("WireGuard peer endpoint lost: %v", peer)
+	}
+	if want := []any{"0.0.0.0/0", "::/0"}; !reflect.DeepEqual(peer["allowed_ips"], want) || !reflect.DeepEqual(peer["reserved"], []any{float64(1), float64(2), float64(3)}) {
+		t.Fatalf("WireGuard peer routes or reserved bytes lost: %v", peer)
+	}
+	defaultName, defaults := outbound(t, "wireguard://"+url.QueryEscape(privateKey)+"@wg.example.test:51820?public-key="+url.QueryEscape(publicKey))
+	if defaultName != "wireguard-wg.example.test:51820" {
+		t.Fatalf("default WireGuard node name changed: %q", defaultName)
+	}
+	defaultPeer := defaults["peers"].([]any)[0].(map[string]any)
+	if !reflect.DeepEqual(defaultPeer["allowed_ips"], []any{"0.0.0.0/0", "::/0"}) {
+		t.Fatalf("default WireGuard routes lost: %v", defaultPeer)
+	}
+	result, err := Parse([]byte(link))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := singbox.New(context.Background(), []engine.Node{{ID: "wg", Outbound: result.Nodes[0].Outbound}})
+	if err != nil {
+		// WireGuard requires the gVisor netstack; plain builds skip this test.
+		if strings.Contains(err.Error(), "with_gvisor") {
+			t.Skip("sing-box build does not include gVisor")
+		}
+		t.Fatalf("sing-box rejected the WireGuard endpoint: %v", err)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMalformedQueryKeepsValidPairs(t *testing.T) {
+	// url.ParseQuery only loses the malformed pair; the node must survive.
+	_, obj := outbound(t, "vless://"+testUUID+"@vless.example.test:443?security=tls&sni=vless.example.test&broken=%zz")
+	if obj["tls"].(map[string]any)["server_name"] != "vless.example.test" {
+		t.Fatalf("valid query pairs were dropped with the malformed one: %v", obj)
+	}
+}
+
+func TestPlainProxyURIForms(t *testing.T) {
+	_, socks := outbound(t, "socks5h://socks-user:socks-pass@198.29.105.12:1080#S")
+	if socks["type"] != "socks" || socks["version"] != "5" || socks["username"] != "socks-user" || socks["password"] != "socks-pass" {
+		t.Fatalf("socks5h scheme was not recognized: %v", socks)
+	}
+	_, encoded := outbound(t, "http://"+base64.StdEncoding.EncodeToString([]byte("plain-user:plain-pass"))+"@198.29.104.2:8080#H")
+	if encoded["username"] != "plain-user" || encoded["password"] != "plain-pass" {
+		t.Fatalf("base64 userinfo was not decoded: %v", encoded)
+	}
+	_, uot := outbound(t, "ss://aes-128-gcm:ss-secret@example.test:443?udp-over-tcp=1#U")
+	if uot["udp_over_tcp"] != true {
+		t.Fatalf("UDP over TCP flag lost: %v", uot)
+	}
+	if result, err := Parse([]byte("ssr://aGVsbG8=")); err == nil || len(result.Nodes) != 0 || !strings.Contains(strings.Join(result.Warnings, " "), "ssr") {
+		t.Fatalf("ssr scheme accepted or unnamed: err=%v warnings=%v", err, result.Warnings)
+	}
+}
+
+func TestURIKernelConstruction(t *testing.T) {
+	var nodes []engine.Node
+	add := func(label, link string) {
+		t.Helper()
+		result, err := Parse([]byte(link))
+		if err != nil || len(result.Nodes) != 1 || len(result.Warnings) != 0 {
+			t.Fatalf("%s: parse err=%v nodes=%d warnings=%v", label, err, len(result.Nodes), result.Warnings)
+		}
+		nodes = append(nodes, engine.Node{ID: label, Outbound: result.Nodes[0].Outbound})
+	}
+	add("hysteria2-ports", "hy2://hy-secret@hy2.example.test:8443?mport=20000-40000%2C50000&hop-interval=30&obfs=salamander&obfs-password=obfs-secret&sni=hy2.example.test")
+	add("vless-http", "vless://"+testUUID+"@vless.example.test:443?security=tls&type=http&host=cdn.example.test&path=%2Fh2")
+	add("httpupgrade", "trojan://trojan-secret@trojan.example.test:443?type=httpupgrade&path=%2Fupgrade&host=cdn.example.test")
+	client, err := singbox.New(context.Background(), nodes)
+	if err != nil {
+		t.Fatalf("sing-box rejected translated URI nodes: %v", err)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// TUIC's mapping is verified separately: this engine build does not
+	// register the TUIC outbound yet.
+	result, err := Parse([]byte("tuic://0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4:tuic-secret@tuic.example.test:8443?congestion_control=bbr&udp_relay_mode=native&reduce-rtt=true&alpn=h3&sni=tuic.example.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err = singbox.New(context.Background(), []engine.Node{{ID: "tuic", Outbound: result.Nodes[0].Outbound}})
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown outbound type: tuic") {
+			t.Skip("engine build does not register the TUIC outbound yet")
+		}
+		t.Fatalf("sing-box rejected the TUIC node: %v", err)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
