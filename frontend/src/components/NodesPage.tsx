@@ -50,68 +50,70 @@ export default function NodesPage() {
   const anyFilter = Object.values(filters).some((value) => value !== "");
   const probeLocked = Boolean(state.batch) || Object.keys(state.probes).length > 0;
 
+  const oneLine = { minWidth: 0, whiteSpace: "nowrap" as const };
   const columns: TableProps<NodeInfo>["columns"] = [
     {
       title: t("col.node"),
       key: "node",
-      width: 420,
+      width: 240,
       ellipsis: true,
       render: (_, node) => (
-        <Flex align="center" gap={8} style={{ minWidth: 0, whiteSpace: "nowrap" }}>
-          <Typography.Text strong ellipsis={{ tooltip: nodeName(state, node) }} style={{ flex: "0 1 auto", minWidth: 0 }}>
-            {nodeName(state, node)}
-          </Typography.Text>
-          <ProtocolTag label={node.protocol.toUpperCase()} />
-          <Typography.Text
-            type="secondary"
-            ellipsis={{ tooltip: sourceName(state, node.subscription_id) }}
-            style={{ fontSize: 12, flex: "0 1 auto", minWidth: 0, maxWidth: 180 }}
-          >
-            {sourceName(state, node.subscription_id)}
-          </Typography.Text>
-        </Flex>
+        <Typography.Text strong ellipsis={{ tooltip: nodeName(state, node) }} style={oneLine}>
+          {nodeName(state, node)}
+        </Typography.Text>
+      ),
+    },
+    { title: t("col.protocol"), key: "protocol", width: 100, render: (_, node) => <ProtocolTag label={node.protocol.toUpperCase()} /> },
+    {
+      title: t("col.subscription"),
+      key: "subscription",
+      width: 170,
+      ellipsis: true,
+      render: (_, node) => (
+        <Typography.Text type="secondary" ellipsis={{ tooltip: sourceName(state, node.subscription_id) }} style={oneLine}>
+          {sourceName(state, node.subscription_id)}
+        </Typography.Text>
       ),
     },
     {
-      title: t("col.exit"),
-      key: "exit",
-      width: 280,
+      title: t("col.ip"),
+      key: "ip",
+      width: 150,
+      ellipsis: true,
+      render: (_, node) => (
+        <Typography.Text code style={{ fontSize: 13 }}>
+          {ipReport(node)?.ip_info?.ip || "—"}
+        </Typography.Text>
+      ),
+    },
+    {
+      title: t("col.region"),
+      key: "region",
+      width: 170,
       ellipsis: true,
       render: (_, node) => {
         const info = ipReport(node)?.ip_info;
         const location = info ? [countryName(info), info.city].filter(Boolean).join(" · ") : "";
         return (
-          <Flex align="center" gap={8} style={{ minWidth: 0, whiteSpace: "nowrap" }}>
-            <Typography.Text code style={{ fontSize: 13, flexShrink: 0 }}>
-              {info?.ip || "—"}
-            </Typography.Text>
-            <Typography.Text
-              type="secondary"
-              ellipsis={{ tooltip: location }}
-              style={{ fontSize: 12, flex: "0 1 auto", minWidth: 0 }}
-            >
-              {location}
-            </Typography.Text>
-          </Flex>
+          <Typography.Text type="secondary" ellipsis={{ tooltip: location }} style={oneLine}>
+            {location || "—"}
+          </Typography.Text>
         );
       },
     },
-    { title: t("col.latency"), key: "latency", width: 120, align: "right", ellipsis: true, render: (_, node) => metricCell(state, node, "latency") },
-    { title: t("col.score"), key: "score", width: 120, align: "right", ellipsis: true, render: (_, node) => metricCell(state, node, "ip-check") },
+    { title: t("col.latency"), key: "latency", width: 110, align: "right", ellipsis: true, render: (_, node) => metricCell(state, node, "latency") },
+    { title: t("col.score"), key: "score", width: 110, align: "right", ellipsis: true, render: (_, node) => metricCell(state, node, "ip-check") },
     {
       title: t("col.actions"),
       key: "actions",
-      width: 160,
+      width: 90,
       align: "right",
+      // Connect and Details opened the same dialog on different tabs; one
+      // entry point is enough, the tabs live inside.
       render: (_, node) => (
-        <Space size={4}>
-          <Button size="small" onClick={() => useStore.getState().openDetail(node.id, "connection")}>
-            {t("action.connect")}
-          </Button>
-          <Button size="small" type="text" onClick={() => useStore.getState().openDetail(node.id, "diagnostics")}>
-            {t("action.details")}
-          </Button>
-        </Space>
+        <Button size="small" onClick={() => useStore.getState().openDetail(node.id, "connection")}>
+          {t("action.details")}
+        </Button>
       ),
     },
   ];

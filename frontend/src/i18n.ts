@@ -94,7 +94,10 @@ const zh = {
   "probe.failedNotice": "检测失败：{message}",
 
   "col.node": "节点",
-  "col.exit": "出口 IP / 地区",
+  "col.protocol": "协议",
+  "col.subscription": "订阅",
+  "col.ip": "IP",
+  "col.region": "地区",
   "col.latency": "延迟",
   "col.score": "风险评分",
   "col.actions": "操作",
@@ -351,7 +354,10 @@ const en: Dict = {
   "probe.failedNotice": "Check failed: {message}",
 
   "col.node": "Node",
-  "col.exit": "Exit IP / region",
+  "col.protocol": "Protocol",
+  "col.subscription": "Subscription",
+  "col.ip": "IP",
+  "col.region": "Region",
   "col.latency": "Latency",
   "col.score": "Risk score",
   "col.actions": "Actions",
