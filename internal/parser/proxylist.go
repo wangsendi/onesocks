@@ -26,7 +26,7 @@ func parseProxyListDoc(_ []byte, lines []string) (domain.ParseResult, error) {
 			continue
 		}
 		if hasURIScheme(line) {
-			n, err := parseURI(line)
+			n, _, err := parseURI(line)
 			appendNode(&result, n, err, i)
 			continue
 		}

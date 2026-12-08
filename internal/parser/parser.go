@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,7 +18,7 @@ import (
 	"github.com/sagernet/sing-box/transport/sip003"
 )
 
-var supported = map[string]bool{"shadowsocks": true, "vless": true, "trojan": true, "vmess": true, "hysteria2": true, "anytls": true, "http": true, "socks": true, "wireguard": true}
+var supported = map[string]bool{"shadowsocks": true, "vless": true, "trojan": true, "vmess": true, "hysteria2": true, "hysteria": true, "tuic": true, "snell": true, "anytls": true, "http": true, "socks": true, "wireguard": true}
 
 // Parse accepts URI lists (proxy protocols plus http/https/socks5 links),
 // provider proxy lists (host:port:user:pass), sing-box/V2Ray JSON, Clash YAML
@@ -28,14 +30,21 @@ func Parse(data []byte) (domain.ParseResult, error) {
 	if len(data) == 0 {
 		return result, errors.New("subscription is empty")
 	}
-	if decoded, err := decode64(string(data)); err == nil && len(bytes.TrimSpace(decoded)) > 0 {
-		data = bytes.TrimSpace(bytes.TrimPrefix(decoded, []byte{0xef, 0xbb, 0xbf}))
+	if decoded, err := decode64(string(data)); err == nil {
+		decoded = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(decoded), []byte{0xef, 0xbb, 0xbf}))
+		// Only commit the decode when the payload re-detects as a supported
+		// format; otherwise a stray base64-looking document would silently
+		// replace the input and decode into garbage entries.
+		if len(decoded) > 0 && looksLikeSubscription(decoded) {
+			data = decoded
+		}
 	}
 	if json.Valid(data) && (data[0] == '{' || data[0] == '[') {
 		return parseJSON(data)
 	}
 	lines := splitLines(data)
 	first := true
+	ignored := map[string]int{}
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" || isComment(line) {
@@ -45,8 +54,14 @@ func Parse(data []byte) (domain.ParseResult, error) {
 			return dispatchDocument(data, lines, line)
 		}
 		first = false
-		n, err := parseURI(line)
+		n, unconsumed, err := parseURI(line)
 		appendNode(&result, n, err, i)
+		for _, key := range unconsumed {
+			ignored[key]++
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(ignored)) {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("ignored URI parameter %q on %d entries", key, ignored[key]))
 	}
 	return finish(result)
 }
@@ -79,6 +94,40 @@ func dispatchDocument(data []byte, lines []string, firstLine string) (domain.Par
 		}
 	}
 	return finish(domain.ParseResult{})
+}
+
+// looksLikeSubscription reports whether a candidate payload re-detects as one
+// of the supported formats. It guards the transparent base64 step above.
+func looksLikeSubscription(data []byte) bool {
+	if json.Valid(data) && (data[0] == '{' || data[0] == '[') {
+		return true
+	}
+	firstLine := ""
+	for _, line := range splitLines(data) {
+		line = strings.TrimSpace(line)
+		if line == "" || isComment(line) {
+			continue
+		}
+		firstLine = line
+		break
+	}
+	if hasURIScheme(firstLine) || isWireGuardDocument(firstLine) || isSurge(firstLine) || looksLikeProxyList(firstLine) {
+		return true
+	}
+	// Clash documents may open with arbitrary top-level settings, so the
+	// "proxies:" key is matched anywhere rather than on the first line.
+	return clashDocument(data)
+}
+
+// clashDocument reports whether any line declares the Clash "proxies:" key;
+// Clash documents may open with arbitrary top-level settings.
+func clashDocument(data []byte) bool {
+	for _, line := range splitLines(data) {
+		if strings.HasPrefix(strings.TrimSpace(line), "proxies:") {
+			return true
+		}
+	}
+	return false
 }
 
 // splitLines normalizes CRLF and splits a document into lines.
@@ -158,6 +207,9 @@ func makeNode(name string, obj map[string]any) (domain.NodeSpec, error) {
 	if typ == "vmess" && text(obj["security"]) == "" {
 		obj["security"] = "auto"
 	}
+	if err := validateNodeFields(obj); err != nil {
+		return zero, err
+	}
 	if err := rejectLocalFiles(obj); err != nil {
 		return zero, err
 	}
@@ -195,6 +247,73 @@ func rejectLocalFiles(obj map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// requiredNodeFields names the fields every protocol needs for a handshake to
+// even be attempted. Nodes missing them get an import-time warning instead of
+// failing later at sing-box decode or, worse, at connect time.
+var requiredNodeFields = map[string][]string{
+	"shadowsocks": {"server", "method", "password"},
+	"vmess":       {"server", "uuid"},
+	"vless":       {"server", "uuid"},
+	"trojan":      {"server", "password"},
+	"hysteria2":   {"server", "password"},
+	"anytls":      {"server", "password"},
+	"tuic":        {"server", "uuid", "password"},
+	"snell":       {"server", "psk"},
+	"wireguard":   {"private_key", "peers"},
+}
+
+// validateNodeFields rejects outbounds whose protocol-mandatory fields are
+// empty. Strings must be non-empty; lists must be non-nil and non-empty.
+func validateNodeFields(obj map[string]any) error {
+	for _, field := range requiredNodeFields[text(obj["type"])] {
+		if emptyNodeField(obj[field]) {
+			return fmt.Errorf("outbound is missing required %s", field)
+		}
+	}
+	// hysteria clients authenticate either with auth_str or a users entry.
+	if text(obj["type"]) == "hysteria" && emptyNodeField(obj["auth_str"]) && emptyNodeField(obj["users"]) {
+		return errors.New("outbound is missing required auth_str")
+	}
+	return nil
+}
+
+func emptyNodeField(value any) bool {
+	switch t := value.(type) {
+	case string:
+		return strings.TrimSpace(t) == ""
+	case []any:
+		return len(t) == 0
+	case nil:
+		return true
+	default:
+		return false
+	}
+}
+
+// portRangeList converts provider port ranges ("20000-40000,50000" or
+// semicolon separated) into sing-box server_ports entries ("20000:40000").
+func portRangeList(ranges string) ([]any, error) {
+	var list []any
+	for _, piece := range strings.FieldsFunc(ranges, func(r rune) bool { return r == ',' || r == ';' }) {
+		port, ok := parsePort(strings.TrimSpace(piece))
+		if ok {
+			list = append(list, strconv.Itoa(port))
+			continue
+		}
+		from, to, found := strings.Cut(strings.TrimSpace(piece), "-")
+		fromPort, okFrom := parsePort(strings.TrimSpace(from))
+		toPort, okTo := parsePort(strings.TrimSpace(to))
+		if !found || !okFrom || !okTo || fromPort >= toPort {
+			return nil, fmt.Errorf("invalid port range %q", piece)
+		}
+		list = append(list, strconv.Itoa(fromPort)+":"+strconv.Itoa(toPort))
+	}
+	if len(list) == 0 {
+		return nil, errors.New("empty port range")
+	}
+	return list, nil
 }
 
 func text(v any) string {

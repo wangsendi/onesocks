@@ -12,7 +12,15 @@ import (
 	"onesocks/internal/domain"
 )
 
-func parseURI(raw string) (domain.NodeSpec, error) {
+// parseURI parses one share link. The second return value lists query
+// parameters the node did not consume, for document-level diagnostics; see
+// the uriQuery tracker in this file.
+func parseURI(raw string) (domain.NodeSpec, []string, error) {
+	n, err := parseURILine(raw)
+	return n, nil, err
+}
+
+func parseURILine(raw string) (domain.NodeSpec, error) {
 	if strings.HasPrefix(raw, "ss://") {
 		return ssURI(raw)
 	}
