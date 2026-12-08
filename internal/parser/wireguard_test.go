@@ -111,6 +111,42 @@ func TestWireGuardConfRejectsIncompleteProfiles(t *testing.T) {
 	}
 }
 
+func TestWireGuardConfMultipleSections(t *testing.T) {
+	profile := func(priv, clientID string) string {
+		return "[Interface]\nPrivateKey = " + priv + "\nAddress = 172.16.0.2/32\nMTU = 1280\n" +
+			"# client_id: " + clientID + "\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\n" +
+			"AllowedIPs = 0.0.0.0/0\nAllowedIPs = ::/0\nEndpoint = engage.cloudflareclient.com:2408\n"
+	}
+	document := "# two WARP identities\n" +
+		profile("kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=", "AAAAAQ==") +
+		"\n" +
+		profile("0NOjRE0cYQvASEHfXhu2dPQEvN1HBGocz3o4ZJOVmHk=", "AAAAAg==") +
+		"\n[Interface]\nPrivateKey = short\n" + // incomplete: warned, skipped
+		"[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = engage.cloudflareclient.com:2408\n"
+	result, err := Parse([]byte(document))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(result.Nodes) != 2 || len(result.Warnings) != 1 {
+		t.Fatalf("nodes=%d warnings=%v", len(result.Nodes), result.Warnings)
+	}
+	if result.Nodes[0].Name != "warp-1" || result.Nodes[1].Name != "warp-2" {
+		t.Fatalf("section names wrong: %q %q", result.Nodes[0].Name, result.Nodes[1].Name)
+	}
+	var first map[string]any
+	if err := json.Unmarshal(result.Nodes[0].Outbound, &first); err != nil {
+		t.Fatal(err)
+	}
+	if first["private_key"] != "kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=" {
+		t.Fatalf("first profile keys mixed: %v", first["private_key"])
+	}
+	peers, _ := first["peers"].([]any)
+	peer, _ := peers[0].(map[string]any)
+	if got, _ := peer["reserved"].([]any); len(got) != 3 || got[2] != float64(1) {
+		t.Fatalf("per-section client_id lost: %v", peer["reserved"])
+	}
+}
+
 func TestWireGuardLegacyJSONConversion(t *testing.T) {
 	name, obj := outbound(t, `{"type":"wireguard","tag":"WARP","server":"engage.cloudflareclient.com","server_port":2408,
 		"local_address":["172.16.0.2/32","2606:4700:110::/128"],"private_key":"kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=",

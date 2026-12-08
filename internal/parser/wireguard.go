@@ -3,6 +3,7 @@ package parser
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -12,10 +13,58 @@ import (
 
 // parseWireGuardConf imports wgcf-style WireGuard profiles ([Interface] /
 // [Peer] sections) as sing-box wireguard endpoint outbounds, which is the
-// schema used for Cloudflare WARP nodes. The extension keys "Reserved" and
-// "ClientId" in [Interface] carry the WARP reserved bytes; plain WARP peers
-// usually reject handshakes without them.
+// schema used for Cloudflare WARP nodes. A document may contain several
+// [Interface] sections for batch WARP imports; each becomes a node named
+// warp-1, warp-2, … (a single section keeps the plain "warp" name). The
+// extension keys "Reserved" and "ClientId" in [Interface] carry the WARP
+// reserved bytes; plain WARP peers usually reject handshakes without them.
 func parseWireGuardConf(data []byte) (domain.ParseResult, error) {
+	blocks := splitWireGuardSections(data)
+	if len(blocks) <= 1 {
+		return parseWireGuardProfile(data)
+	}
+	var result domain.ParseResult
+	for i, block := range blocks {
+		profile, err := parseWireGuardProfile(block)
+		if err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("wireguard profile %d: %s", i+1, err))
+			continue
+		}
+		for _, node := range profile.Nodes {
+			node.Name = fmt.Sprintf("warp-%d", i+1)
+			result.Nodes = append(result.Nodes, node)
+		}
+		result.Warnings = append(result.Warnings, profile.Warnings...)
+	}
+	return finish(result)
+}
+
+// splitWireGuardSections cuts a document into one chunk per [Interface]
+// section; preamble lines before the first section are dropped.
+func splitWireGuardSections(data []byte) [][]byte {
+	var blocks [][]byte
+	var current []string
+	started := false
+	flush := func() {
+		if started {
+			blocks = append(blocks, []byte(strings.Join(current, "\n")))
+		}
+		current = nil
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(line) == "[Interface]" {
+			flush()
+			started = true
+		}
+		if started {
+			current = append(current, line)
+		}
+	}
+	flush()
+	return blocks
+}
+
+func parseWireGuardProfile(data []byte) (domain.ParseResult, error) {
 	var result domain.ParseResult
 	var section string
 	obj := map[string]any{"type": "wireguard"}
