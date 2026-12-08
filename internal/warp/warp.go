@@ -30,7 +30,11 @@ const DefaultAPIURL = "https://api.cloudflareclient.com/v0a2158/reg"
 const PoolURL = "warp://pool"
 
 // PeerFallback is the WARP peer applied when a profile omits an endpoint.
-const PeerFallback = "engage.cloudflareclient.com:2408"
+// The anycast IP is used directly instead of the engage.cloudflareclient.com
+// name: WireGuard needs no DNS, and a domain endpoint breaks wherever a
+// local resolver rewrites answers (fake-IP VPN layers) or maps the UDP flow
+// unstably.
+const PeerFallback = "162.159.192.1:2408"
 
 // MaxPerCall bounds one registration call; the enrollment endpoint rate-limits
 // sustained bursts and callers should spread larger pools over several calls.
