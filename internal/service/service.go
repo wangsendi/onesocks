@@ -34,6 +34,7 @@ type Options struct {
 type Manager struct {
 	mu          sync.RWMutex
 	updates     chan struct{}
+	refreshWake chan struct{}
 	state       store.State
 	active      *generation
 	diagnostics map[string]*nodeDiagnostics
@@ -71,7 +72,7 @@ func New(ctx context.Context, options Options) (_ *Manager, err error) {
 			_ = database.Close()
 		}
 	}()
-	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: defaultLatencyURL, ipCheckURL: defaultIPCheckURL}
+	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), refreshWake: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: defaultLatencyURL, ipCheckURL: defaultIPCheckURL}
 	m.state, err = database.Load(ctx)
 	if err != nil {
 		return nil, err
@@ -170,6 +171,7 @@ func (m *Manager) commit(ctx context.Context, s store.State, changedID string) e
 	m.active = g
 	m.state = s
 	m.mu.Unlock()
+	m.wakeScheduler()
 	old.retire(m.options.DrainTimeout)
 	return nil
 }

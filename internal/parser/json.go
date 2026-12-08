@@ -22,7 +22,7 @@ func parseJSON(data []byte) (domain.ParseResult, error) {
 			return result, errors.New("invalid subscription JSON")
 		}
 		if _, ok := doc["proxies"]; ok {
-			return parseClash(data)
+			return parseClash(data, nil) // Clash YAML is re-read from the document, lines are unused.
 		}
 		if raw, ok := doc["outbounds"]; ok {
 			if json.Unmarshal(raw, &entries) != nil {

@@ -245,20 +245,78 @@ func (m *Manager) Subscriptions() []domain.SubscriptionInfo {
 	return items
 }
 
-// Start schedules refreshes using the persisted last attempt times.
+// Start schedules refreshes with a timer computed from the persisted last
+// attempt times instead of polling on a fixed ticker. commit wakes the
+// scheduler whenever the subscription set changes, so a subscription added or
+// rescheduled at runtime is honored immediately rather than after the current
+// sleep expires.
 func (m *Manager) Start() {
 	m.background.Go(func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
 		for {
+			due, scheduled := m.nextDue(time.Now())
+			var timer *time.Timer
+			var timerC <-chan time.Time
+			if scheduled {
+				delay := time.Until(due)
+				if delay < time.Second {
+					// A due-now subscription is refreshed right after this wait;
+					// the clamp keeps an always-due pool from busy-looping.
+					delay = time.Second
+				}
+				timer = time.NewTimer(delay)
+				timerC = timer.C
+			}
 			select {
 			case <-m.ctx.Done():
+				if timer != nil {
+					timer.Stop()
+				}
 				return
-			case now := <-ticker.C:
-				m.refreshDue(now)
+			case <-m.refreshWake:
+				// The schedule may have moved closer; discard the stale sleep
+				// and recompute from the newly published state.
+				if timer != nil {
+					timer.Stop()
+				}
+				continue
+			case <-timerC:
 			}
+			m.refreshDue(time.Now())
 		}
 	})
+}
+
+// wakeScheduler nudges the refresh loop after commit published a new state.
+// The send is non-blocking because the single-slot channel coalesces bursts:
+// any wake makes the loop recompute the entire schedule, so dropping extra
+// signals loses nothing.
+func (m *Manager) wakeScheduler() {
+	select {
+	case m.refreshWake <- struct{}{}:
+	default:
+	}
+}
+
+// nextDue returns the soonest refresh time across subscriptions and whether
+// there is anything to schedule. A subscription never attempted (nil
+// LastAttemptAt) is due immediately, matching refreshDue.
+func (m *Manager) nextDue(now time.Time) (time.Time, bool) {
+	var due time.Time
+	found := false
+	for _, sub := range m.current().Subscriptions {
+		interval, err := time.ParseDuration(sub.RefreshInterval)
+		if err != nil {
+			interval = m.options.RefreshInterval
+		}
+		d := now
+		if sub.LastAttemptAt != nil {
+			d = sub.LastAttemptAt.Add(interval)
+		}
+		if !found || d.Before(due) {
+			due, found = d, true
+		}
+	}
+	return due, found
 }
 
 func (m *Manager) refreshDue(now time.Time) {

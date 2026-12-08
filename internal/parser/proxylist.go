@@ -18,7 +18,7 @@ func looksLikeProxyList(line string) bool {
 	return err == nil
 }
 
-func parseProxyList(lines []string) (domain.ParseResult, error) {
+func parseProxyListDoc(_ []byte, lines []string) (domain.ParseResult, error) {
 	var result domain.ParseResult
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)

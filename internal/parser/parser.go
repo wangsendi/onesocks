@@ -42,24 +42,43 @@ func Parse(data []byte) (domain.ParseResult, error) {
 			continue
 		}
 		if first && !hasURIScheme(line) {
-			// WireGuard profiles are checked before the Surge detector, which
-			// claims every bracketed section header.
-			if line == "[Interface]" {
-				return parseWireGuardConf(lines)
-			}
-			if isSurge(line) {
-				return parseSurge(data)
-			}
-			if looksLikeProxyList(line) {
-				return parseProxyList(lines)
-			}
-			return parseClash(data)
+			return dispatchDocument(data, lines, line)
 		}
 		first = false
 		n, err := parseURI(line)
 		appendNode(&result, n, err, i)
 	}
 	return finish(result)
+}
+
+// documentFormats routes a non-URI document by its first significant line,
+// first claim wins. The order is load-bearing: the Surge detector claims
+// every bracketed section header, so the WireGuard sniffer must come first
+// or wgcf profiles would be misrouted. Every parser receives the raw
+// document plus its normalized lines and uses whichever its format needs;
+// the trailing entry claims every line and is the fallback.
+var documentFormats = []struct {
+	name   string
+	claims func(firstLine string) bool
+	parse  func(data []byte, lines []string) (domain.ParseResult, error)
+}{
+	{name: "wireguard", claims: isWireGuardDocument, parse: parseWireGuardDoc},
+	{name: "surge", claims: isSurge, parse: parseSurge},
+	{name: "proxylist", claims: looksLikeProxyList, parse: parseProxyListDoc},
+	{name: "clash", claims: func(string) bool { return true }, parse: parseClash}, // fallback
+}
+
+// dispatchDocument runs the format table against a first line that starts no
+// URI entry. The fallback entry claims every line, so the loop always
+// matches; the tail degrades to the shared no-nodes error should the table
+// ever lose that fallback.
+func dispatchDocument(data []byte, lines []string, firstLine string) (domain.ParseResult, error) {
+	for _, format := range documentFormats {
+		if format.claims(firstLine) {
+			return format.parse(data, lines)
+		}
+	}
+	return finish(domain.ParseResult{})
 }
 
 // splitLines normalizes CRLF and splits a document into lines.

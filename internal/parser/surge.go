@@ -32,10 +32,10 @@ func isSurge(line string) bool {
 	return true
 }
 
-func parseSurge(data []byte) (domain.ParseResult, error) {
+func parseSurge(_ []byte, lines []string) (domain.ParseResult, error) {
 	var result domain.ParseResult
 	section := "proxy" // Policy-list subscriptions may omit the section header.
-	for i, line := range strings.Split(string(data), "\n") {
+	for i, line := range lines {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "#!include") && section == "proxy" {
 			result.Warnings = append(result.Warnings, "Surge include references were not fetched; add the referenced subscription URL directly")

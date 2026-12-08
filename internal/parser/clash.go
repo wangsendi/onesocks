@@ -85,7 +85,7 @@ type clashProxy struct {
 	Extra             map[string]yaml.Node `yaml:",inline"`
 }
 
-func parseClash(data []byte) (domain.ParseResult, error) {
+func parseClash(data []byte, _ []string) (domain.ParseResult, error) {
 	var result domain.ParseResult
 	var doc struct {
 		Proxies     []yaml.Node `yaml:"proxies"`

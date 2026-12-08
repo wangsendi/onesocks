@@ -12,14 +12,20 @@ import (
 	"onesocks/internal/domain"
 )
 
-// parseWireGuardConf imports wgcf-style WireGuard profiles ([Interface] /
+// isWireGuardDocument matches the profile header case-insensitively, the way
+// splitWireGuardSections already treats later [Interface] headers.
+func isWireGuardDocument(firstLine string) bool {
+	return strings.EqualFold(firstLine, "[Interface]")
+}
+
+// parseWireGuardDoc imports wgcf-style WireGuard profiles ([Interface] /
 // [Peer] sections) as sing-box wireguard endpoint outbounds, which is the
 // schema used for Cloudflare WARP nodes. A document may contain several
 // [Interface] sections for batch WARP imports; each becomes a node named
 // warp-1, warp-2, … (a single section keeps the plain "warp" name). The
 // extension keys "Reserved" and "ClientId" in [Interface] carry the WARP
 // reserved bytes; plain WARP peers usually reject handshakes without them.
-func parseWireGuardConf(lines []string) (domain.ParseResult, error) {
+func parseWireGuardDoc(_ []byte, lines []string) (domain.ParseResult, error) {
 	blocks := splitWireGuardSections(lines)
 	if len(blocks) == 0 {
 		return domain.ParseResult{}, errors.New("no [Interface] section found")
