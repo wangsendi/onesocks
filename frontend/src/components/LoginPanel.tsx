@@ -1,4 +1,4 @@
-import { Alert, Button, Form, Input, Typography } from "antd";
+import { Alert, Button, Form, Input, Typography, Card } from "antd";
 import { useStore } from "../store";
 
 interface LoginValues {
@@ -10,8 +10,8 @@ export default function LoginPanel() {
   const pending = useStore((state) => state.loginPending);
   const login = useStore((state) => state.login);
   return (
-    <section className="entry-panel">
-      <div className="wordmark">onesocks</div>
+    <Card style={{ width: "min(420px, calc(100% - 40px))", margin: "min(15vh, 140px) auto 48px" }} aria-live="polite">
+      <Typography.Title level={4} style={{ marginBottom: 16 }}>onesocks</Typography.Title>
       <Typography.Title level={3} style={{ marginTop: 24 }}>
         登录管理后台
       </Typography.Title>
@@ -31,6 +31,6 @@ export default function LoginPanel() {
           登录后台
         </Button>
       </Form>
-    </section>
+    </Card>
   );
 }

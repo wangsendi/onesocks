@@ -1,4 +1,4 @@
-import { Button, Typography } from "antd";
+import { Button, Typography, Card } from "antd";
 import { useStore } from "../store";
 
 export default function BootPanel() {
@@ -6,8 +6,8 @@ export default function BootPanel() {
   const failed = useStore((state) => state.bootFailed);
   const start = useStore((state) => state.start);
   return (
-    <section className="entry-panel" aria-live="polite">
-      <div className="wordmark">onesocks</div>
+    <Card style={{ width: "min(420px, calc(100% - 40px))", margin: "min(15vh, 140px) auto 48px" }} aria-live="polite">
+      <Typography.Title level={4} style={{ marginBottom: 16 }}>onesocks</Typography.Title>
       <Typography.Title level={3} style={{ marginTop: 24 }}>
         {failed ? "暂时无法连接服务" : "正在连接服务"}
       </Typography.Title>
@@ -17,6 +17,6 @@ export default function BootPanel() {
           重新连接
         </Button>
       )}
-    </section>
+    </Card>
   );
 }

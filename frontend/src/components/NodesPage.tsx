@@ -17,11 +17,13 @@ function metricCell(state: StoreState, node: NodeInfo, kind: ProbeKind) {
   const text = pending ? "检测中…" : result?.error ? "失败" : !result ? "未检测" : value;
   const muted = pending || (!result?.error && value === "—");
   const verdict = kind === "ip-check" && !pending ? ipReport(node)?.verdict || "" : "";
-  let tone: "danger" | "warning" | "secondary" | undefined;
+  let tone: "danger" | "warning" | "secondary" | "success" | undefined;
   if (!pending && result?.error) tone = "danger";
   else if (muted) tone = "secondary";
   else if (verdict === "suspicious") tone = "warning";
   else if (verdict === "vpn_likely" || verdict === "vpn_detected") tone = "danger";
+  else if (kind === "latency" && latency !== null) tone = latency < 200 ? "success" : latency < 500 ? "warning" : "danger";
+  else if (kind === "ip-check" && !result?.error) tone = "success";
   return (
     <span title={pending ? undefined : result?.error || undefined}>
       <Typography.Text type={tone}>{text}</Typography.Text>
@@ -54,15 +56,15 @@ export default function NodesPage() {
       title: "节点",
       key: "node",
       render: (_, node) => (
-        <div>
-          <Typography.Text strong>{nodeName(state, node)}</Typography.Text>
-          <Space size={4} wrap style={{ marginTop: 6 }}>
-            <TagSoft label={node.protocol.toUpperCase()} />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {sourceName(state, node.subscription_id)}
-            </Typography.Text>
-          </Space>
-        </div>
+        <Space size={8} wrap>
+          <Typography.Text strong ellipsis style={{ maxWidth: 260 }}>
+            {nodeName(state, node)}
+          </Typography.Text>
+          <TagSoft label={node.protocol.toUpperCase()} />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {sourceName(state, node.subscription_id)}
+          </Typography.Text>
+        </Space>
       ),
     },
     {
@@ -72,16 +74,16 @@ export default function NodesPage() {
         const info = ipReport(node)?.ip_info;
         const location = info ? [countryName(info), info.city].filter(Boolean).join(" · ") : "";
         return (
-          <div>
+          <Space size={8} wrap>
             <Typography.Text code style={{ fontSize: 13 }}>
               {info?.ip || "—"}
             </Typography.Text>
             {location && (
-              <Typography.Text type="secondary" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {location}
               </Typography.Text>
             )}
-          </div>
+          </Space>
         );
       },
     },
@@ -242,7 +244,7 @@ export default function NodesPage() {
         </Space>
       </Flex>
 
-      <Flex wrap gap={16} align="center" style={{ margin: "20px 0 12px" }}>
+      <Flex wrap gap={16} align="center" style={{ margin: "14px 0 10px" }}>
         <Typography.Text strong>
           {filtered.length === state.nodes.length
             ? `共 ${filtered.length} 个节点`
@@ -257,6 +259,7 @@ export default function NodesPage() {
       </Flex>
 
       <Table<NodeInfo>
+        size="middle"
         rowKey="id"
         columns={columns}
         dataSource={filtered}

@@ -1,5 +1,5 @@
-import { AppstoreOutlined, LinkOutlined, MoonFilled, ReloadOutlined, SunFilled } from "@ant-design/icons";
-import { Alert, Badge, Button, Layout, Menu, Space, Switch, Typography } from "antd";
+import { MoonFilled, ReloadOutlined, SunFilled } from "@ant-design/icons";
+import { Badge, Button, Flex, Layout, Segmented, Tooltip, Typography } from "antd";
 import { useEffect } from "react";
 import NodesPage from "./NodesPage";
 import SubscriptionsPage from "./SubscriptionsPage";
@@ -7,8 +7,9 @@ import { useStore } from "../store";
 import type { PageName } from "../store";
 import { duration } from "../utils";
 
-const { Sider, Content } = Layout;
-
+// Single top-bar layout: brand + page switch on the left, service state in
+// the middle, utilities on the right. The page body is a centered column
+// with one slim action row per page.
 export default function Shell() {
   const page = useStore((state) => state.page);
   const nodesCount = useStore((state) => state.nodes.length);
@@ -20,7 +21,6 @@ export default function Shell() {
   const busy = useStore((state) => state.busy);
   const hasAPIToken = useStore((state) => Boolean(state.config?.api_token));
   const mode = useStore((state) => state.theme);
-  const version = status?.version ? "v" + status.version.replace(/^v/, "") : "onesocks";
 
   useEffect(() => {
     let timer: number | undefined;
@@ -37,113 +37,65 @@ export default function Shell() {
 
   const dot = disconnected ? "error" : status?.updating ? "processing" : status?.ready ? "success" : "default";
   const stateText = disconnected ? "连接中断" : status?.updating ? "订阅更新中" : status?.ready ? "服务运行中" : "正在准备";
-  const runtime = status ? "已运行 " + duration(status.uptime_seconds) : "";
   const updateHint = !disconnected && status && status.generation !== generation ? "节点已更新" : "";
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
-      <Sider width={208} theme={mode} breakpoint="lg" collapsedWidth={64}>
-        <div style={{ display: "flex", flexDirection: "column", height: "100%", padding: "28px 8px 24px" }}>
-          <div style={{ padding: "0 8px" }}>
-            <span className="wordmark">onesocks</span>
-          </div>
-          <Menu
-            theme={mode}
-            mode="inline"
-            selectedKeys={[page]}
-            style={{ border: 0, marginTop: 40, background: "transparent" }}
-            onClick={({ key }) => useStore.getState().switchPage(key as PageName)}
-            items={[
-              {
-                key: "nodes",
-                icon: <AppstoreOutlined />,
-                label: (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                    节点池
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {nodesCount}
-                    </Typography.Text>
-                  </span>
-                ),
-              },
-              {
-                key: "subscriptions",
-                icon: <LinkOutlined />,
-                label: (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                    订阅管理
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {subsCount}
-                    </Typography.Text>
-                  </span>
-                ),
-              },
+      <Layout.Header>
+        <Flex align="center" gap={20} style={{ maxWidth: 1280, marginInline: "auto", height: "100%" }}>
+          <Typography.Title level={4} style={{ margin: 0, lineHeight: 1 }}>
+            onesocks
+          </Typography.Title>
+          <Segmented
+            value={page}
+            onChange={(value) => useStore.getState().switchPage(value as PageName)}
+            options={[
+              { value: "nodes", label: `节点池 ${nodesCount}` },
+              { value: "subscriptions", label: `订阅管理 ${subsCount}` },
             ]}
           />
-          <div style={{ marginTop: "auto", padding: "0 12px", display: "grid", gap: 8 }}>
-            <Typography.Text type="secondary" style={{ fontSize: 11, fontFamily: "ui-monospace, monospace" }}>
-              {version}
+          <Badge status={dot} text={<Typography.Text type="secondary" style={{ fontSize: 12 }}>{stateText}</Typography.Text>} />
+          {status && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {duration(status.uptime_seconds)}
             </Typography.Text>
-            <Space size={8}>
-              <Switch
-                size="small"
-                checked={mode === "dark"}
-                checkedChildren={<MoonFilled />}
-                unCheckedChildren={<SunFilled />}
-                onChange={() => useStore.getState().toggleTheme()}
-                aria-label="切换深色模式"
-              />
-              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                深色模式
+          )}
+          <Flex align="center" gap={8} style={{ marginInlineStart: "auto" }}>
+            {updateHint && (
+              <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                节点已更新
               </Typography.Text>
-            </Space>
-          </div>
-        </div>
-      </Sider>
-      <Layout>
-        <Content id="main-content" style={{ maxWidth: 1660, width: "100%", marginInline: "auto", padding: "32px 32px 40px", outline: "none" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 24, marginBottom: 26 }}>
-            <div>
-              <Typography.Title level={3} style={{ margin: 0 }}>
-                {page === "nodes" ? "节点池" : "订阅管理"}
-              </Typography.Title>
-              <Space wrap size={[14, 8]} style={{ marginTop: 9, fontSize: 12 }}>
-                <Badge status={dot} text={<Typography.Text type="secondary" style={{ fontSize: 12 }}>{stateText}</Typography.Text>} />
-                {runtime && (
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {runtime}
-                  </Typography.Text>
-                )}
-                {hasAPIToken && (
-                  <Button type="text" size="small" onClick={() => useStore.getState().showLogin()}>
-                    退出登录
-                  </Button>
-                )}
-              </Space>
-            </div>
-            <Space wrap size={10}>
+            )}
+            <Typography.Text type="secondary" style={{ fontSize: 11, fontFamily: "ui-monospace, monospace" }}>
+              {status?.version ? "v" + status.version.replace(/^v/, "") : "onesocks"}
+            </Typography.Text>
+            <Tooltip title="刷新列表">
               <Button
+                type="text"
+                aria-label="刷新列表"
                 icon={<ReloadOutlined />}
                 loading={loading}
                 disabled={loading || busy}
                 onClick={() => void useStore.getState().reload()}
-              >
-                刷新列表
+              />
+            </Tooltip>
+            <Button
+              type="text"
+              aria-label="切换深色模式"
+              icon={mode === "dark" ? <SunFilled /> : <MoonFilled />}
+              onClick={() => useStore.getState().toggleTheme()}
+            />
+            {hasAPIToken && (
+              <Button type="text" size="small" onClick={() => useStore.getState().showLogin()}>
+                退出
               </Button>
-              <Button disabled={busy} onClick={() => useStore.getState().openWarpForm()}>
-                ＋ 注册 WARP
-              </Button>
-              <Button type="primary" disabled={busy} onClick={() => useStore.getState().openSubscriptionForm()}>
-                ＋ 添加订阅
-              </Button>
-            </Space>
-          </div>
-          {updateHint && (
-            <Alert type="info" showIcon={false} message={updateHint} style={{ marginBottom: 18 }} />
-          )}
-          {page === "nodes" ? <NodesPage /> : <SubscriptionsPage />}
-        </Content>
-      </Layout>
+            )}
+          </Flex>
+        </Flex>
+      </Layout.Header>
+      <Layout.Content id="main-content" style={{ maxWidth: 1280, width: "100%", marginInline: "auto", padding: "24px 24px 48px", outline: "none" }}>
+        {page === "nodes" ? <NodesPage /> : <SubscriptionsPage />}
+      </Layout.Content>
     </Layout>
   );
 }
