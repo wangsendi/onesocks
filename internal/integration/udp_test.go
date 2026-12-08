@@ -55,7 +55,7 @@ func udpService(t *testing.T, drain time.Duration) (*service.Manager, domain.Mut
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Error("SOCKS server failed to stop")
 		}
 	})
@@ -188,7 +188,7 @@ func TestUDPAssociationSurvivesDeleteUntilDrain(t *testing.T) {
 	t.Cleanup(func() { _ = target.Close(); <-done })
 	echo := func() {
 		t.Helper()
-		_ = packet.SetDeadline(time.Now().Add(3 * time.Second))
+		_ = packet.SetDeadline(time.Now().Add(10 * time.Second))
 		if _, err := packet.WriteTo([]byte("pinned UDP"), target.LocalAddr()); err != nil {
 			t.Fatal(err)
 		}

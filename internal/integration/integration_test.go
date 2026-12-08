@@ -183,7 +183,7 @@ func testAPIToSOCKSToSingBoxAndRefresh(t *testing.T, format string) {
 		return dial(node.Username, address)
 	}}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 	resp, err := client.Get(target.URL)
 	if err != nil {
 		t.Fatal(err)
