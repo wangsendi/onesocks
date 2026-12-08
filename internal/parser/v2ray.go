@@ -47,15 +47,17 @@ type v2rayUser struct {
 }
 
 type v2rayStream struct {
-	Network         string         `json:"network"`
-	Security        string         `json:"security"`
-	TLSSettings     *v2rayTLS      `json:"tlsSettings"`
-	RealitySettings *v2rayReality  `json:"realitySettings"`
-	TCPSettings     *v2rayTCP      `json:"tcpSettings"`
-	RawSettings     *v2rayTCP      `json:"rawSettings"`
-	WSSettings      *v2rayWS       `json:"wsSettings"`
-	GRPCSettings    *v2rayGRPC     `json:"grpcSettings"`
-	Sockopt         map[string]any `json:"sockopt"`
+	Network             string                    `json:"network"`
+	Security            string                    `json:"security"`
+	TLSSettings         *v2rayTLS                 `json:"tlsSettings"`
+	RealitySettings     *v2rayReality             `json:"realitySettings"`
+	TCPSettings         *v2rayTCP                 `json:"tcpSettings"`
+	RawSettings         *v2rayTCP                 `json:"rawSettings"`
+	HTTPSettings        *v2rayHTTPSettings        `json:"httpSettings"`
+	HTTPUpgradeSettings *v2rayHTTPUpgradeSettings `json:"httpUpgradeSettings"`
+	WSSettings          *v2rayWS                  `json:"wsSettings"`
+	GRPCSettings        *v2rayGRPC                `json:"grpcSettings"`
+	Sockopt             map[string]any            `json:"sockopt"`
 }
 
 type v2rayTLS struct {
@@ -79,10 +81,29 @@ type v2rayReality struct {
 }
 
 type v2rayTCP struct {
-	Header *struct {
-		Type string `json:"type"`
-	} `json:"header"`
-	AcceptProxyProtocol bool `json:"acceptProxyProtocol"`
+	Header              *v2rayTCPHeader `json:"header"`
+	AcceptProxyProtocol bool            `json:"acceptProxyProtocol"`
+}
+
+type v2rayTCPHeader struct {
+	Type    string            `json:"type"`
+	Request *v2rayHTTPRequest `json:"request"`
+}
+
+type v2rayHTTPRequest struct {
+	Method  string              `json:"method"`
+	Path    []string            `json:"path"`
+	Headers map[string][]string `json:"headers"`
+}
+
+type v2rayHTTPSettings struct {
+	Host []string `json:"host"`
+	Path string   `json:"path"`
+}
+
+type v2rayHTTPUpgradeSettings struct {
+	Path string `json:"path"`
+	Host string `json:"host"`
 }
 
 type v2rayWS struct {
@@ -326,9 +347,56 @@ func (s *v2rayStream) apply(obj map[string]any) error {
 		if network == "raw" {
 			settings = s.RawSettings
 		}
-		if settings != nil && (settings.AcceptProxyProtocol || settings.Header != nil && settings.Header.Type != "" && settings.Header.Type != "none") {
-			return errors.New("V2Ray TCP header obfuscation cannot be translated")
+		if settings != nil {
+			if settings.AcceptProxyProtocol {
+				return errors.New("unsupported V2Ray TCP PROXY protocol")
+			}
+			if header := settings.Header; header != nil && header.Type != "" && header.Type != "none" {
+				if header.Type != "http" {
+					return fmt.Errorf("v2ray TCP header type %q has no sing-box transport", header.Type)
+				}
+				// HTTP header obfs rides a plain HTTP/1.1 transport: the request
+				// settings describe its path, method and Host.
+				if obj["type"] == "shadowsocks" {
+					return errors.New("V2Ray Shadowsocks transport cannot be translated")
+				}
+				transport := map[string]any{"type": "http", "path": "/", "method": "GET"}
+				if request := header.Request; request != nil {
+					if len(request.Path) > 0 && request.Path[0] != "" {
+						transport["path"] = request.Path[0]
+					}
+					if request.Method != "" {
+						transport["method"] = request.Method
+					}
+					if host := request.Headers["Host"]; len(host) > 0 {
+						transport["host"] = host
+					}
+				}
+				obj["transport"] = transport
+			}
 		}
+	case "h2", "http":
+		transport := map[string]any{"type": "http", "path": "/"}
+		if h := s.HTTPSettings; h != nil {
+			if len(h.Host) > 0 {
+				transport["host"] = h.Host
+			}
+			if h.Path != "" {
+				transport["path"] = h.Path
+			}
+		}
+		obj["transport"] = transport
+	case "httpupgrade":
+		transport := map[string]any{"type": "httpupgrade", "path": "/"}
+		if u := s.HTTPUpgradeSettings; u != nil {
+			if u.Host != "" {
+				transport["host"] = u.Host
+			}
+			if u.Path != "" {
+				transport["path"] = u.Path
+			}
+		}
+		obj["transport"] = transport
 	case "ws":
 		transport := map[string]any{"type": "ws"}
 		if w := s.WSSettings; w != nil {
@@ -389,7 +457,7 @@ func (s *v2rayStream) apply(obj map[string]any) error {
 		}
 		obj["transport"] = transport
 	default:
-		return errors.New("unsupported V2Ray transport; supported networks are tcp, ws and grpc")
+		return fmt.Errorf("v2ray network %q has no sing-box transport", network)
 	}
 	return nil
 }

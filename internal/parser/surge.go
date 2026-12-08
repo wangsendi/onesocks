@@ -124,9 +124,16 @@ func surgeNode(fields []string) (domain.NodeSpec, error) {
 	name, typ := declaration[0], strings.ToLower(declaration[1])
 	if typ == "ss" {
 		typ = "shadowsocks"
+	} else if typ == "socks5" {
+		typ = "socks"
+	}
+	if typ == "socks5-tls" {
+		// sing-box v1.14.4 SOCKSOutboundOptions carries no TLS container, so the
+		// Surge TLS-wrapped variant has no faithful translation.
+		return zero, errors.New("sing-box socks outbound has no TLS option")
 	}
 	if !supported[typ] {
-		return zero, errors.New("unsupported Surge proxy protocol")
+		return zero, fmt.Errorf("unsupported Surge proxy protocol %q", typ)
 	}
 	if len(fields) < 3 {
 		return zero, errors.New("Surge proxy requires a server and port")
@@ -190,6 +197,51 @@ func surgeNode(fields []string) (domain.NodeSpec, error) {
 		}
 	case "trojan", "hysteria2", "anytls":
 		obj["password"] = opts.take("password")
+	case "snell":
+		// sing-box snell outbound accepts exactly versions 4 (obfs) and 6.
+		obj["psk"] = opts.take("psk")
+		requested := cmp.Or(opts.take("version"), "4")
+		version, err := strconv.Atoi(requested)
+		if err != nil || version != 4 && version != 6 {
+			return zero, fmt.Errorf("unsupported Surge Snell version %q; sing-box accepts versions 4 and 6", requested)
+		}
+		obj["version"] = version
+		if reuse, exists := flags["reuse"]; exists {
+			obj["reuse"] = reuse
+		}
+		switch obfs := strings.ToLower(opts.take("obfs")); obfs {
+		case "", "none":
+		case "http", "tls":
+			// Only the version 4 schema carries obfs_mode/obfs_host in the kernel.
+			if version != 4 {
+				return zero, errors.New("Surge Snell obfuscation requires version 4")
+			}
+			obj["obfs_mode"] = obfs
+			if host := opts.take("obfs-host"); host != "" {
+				obj["obfs_host"] = host
+			}
+		default:
+			return zero, fmt.Errorf("unsupported Surge Snell obfuscation mode %q", obfs)
+		}
+	case "tuic":
+		obj["uuid"], obj["password"] = opts.take("uuid"), opts.take("password")
+		if control := cmp.Or(opts.take("congestion-control"), opts.take("congestion_controller")); control != "" {
+			if control == "new-reno" {
+				control = "new_reno" // kernel enum spells it with an underscore
+			}
+			if control != "cubic" && control != "new_reno" && control != "bbr" {
+				return zero, fmt.Errorf("unsupported Surge TUIC congestion control %q", control)
+			}
+			obj["congestion_control"] = control
+		}
+	case "socks":
+		obj["version"] = "5"
+		if user := cmp.Or(opts.take("user"), opts.take("username")); user != "" {
+			obj["username"] = user
+		}
+		if pass := cmp.Or(opts.take("pass"), opts.take("password")); pass != "" {
+			obj["password"] = pass
+		}
 	}
 	if typ == "hysteria2" {
 		if err := surgeHysteria2(obj, opts); err != nil {
@@ -227,7 +279,7 @@ func surgeNode(fields []string) (domain.NodeSpec, error) {
 		switch key {
 		case "test-url", "test-timeout", "test-udp", "no-error-alert", "hidden":
 		default:
-			return zero, errors.New("unsupported Surge proxy option")
+			return zero, fmt.Errorf("unsupported Surge proxy option %q", key)
 		}
 	}
 	return makeNode(surgeValue(name), obj)
@@ -236,8 +288,8 @@ func surgeNode(fields []string) (domain.NodeSpec, error) {
 func surgeTLS(obj map[string]any, opts surgeOptions, flags map[string]bool) error {
 	typ := obj["type"]
 	security := "none"
-	if flags["tls"] || typ == "trojan" || typ == "hysteria2" || typ == "anytls" {
-		security = "tls"
+	if flags["tls"] || typ == "trojan" || typ == "hysteria2" || typ == "anytls" || typ == "tuic" {
+		security = "tls" // TUIC always handshakes over QUIC's built-in TLS.
 	}
 	q := url.Values{"sni": {opts.take("sni")}, "alpn": {opts.take("alpn")}}
 	if flags["skip-cert-verify"] {
@@ -251,8 +303,17 @@ func surgeTLS(obj map[string]any, opts surgeOptions, flags map[string]bool) erro
 		q.Set("pbk", key)
 		q.Set("sid", opts.take("reality-short-id"))
 	}
-	if security != "none" && typ == "shadowsocks" {
-		return errors.New("Surge Shadowsocks TLS requires a supported obfuscation layer")
+	if security != "none" {
+		// These kernel outbounds carry no TLS container, so a requested TLS
+		// layer would silently vanish from the translated node.
+		switch typ {
+		case "shadowsocks":
+			return errors.New("Surge Shadowsocks TLS requires a supported obfuscation layer")
+		case "snell":
+			return errors.New("Surge Snell has no TLS option")
+		case "socks":
+			return errors.New("sing-box socks outbound has no TLS option")
+		}
 	}
 	tls, err := uriTLS(q, security)
 	if err != nil {
@@ -333,20 +394,42 @@ func surgeHysteria2(obj map[string]any, opts surgeOptions) error {
 		}
 		obj["down_mbps"] = value
 	}
-	for _, mode := range []string{"salamander", "gecko"} {
-		if password := opts.take(mode + "-password"); password != "" {
-			if obj["obfs"] != nil {
-				return errors.New("conflicting Surge Hysteria2 obfuscation")
-			}
-			obj["obfs"] = map[string]any{"type": mode, "password": password}
+	var mode, password string
+	for _, name := range []string{"salamander", "gecko"} {
+		value := opts.take(name + "-password")
+		if value == "" {
+			continue
 		}
+		if mode != "" && mode != name || password != "" && password != value {
+			return errors.New("conflicting Surge Hysteria2 obfuscation")
+		}
+		mode, password = name, value
+	}
+	switch obfs := strings.ToLower(opts.take("obfs")); obfs {
+	case "", "none":
+	case "salamander", "gecko":
+		if mode != "" && mode != obfs {
+			return errors.New("conflicting Surge Hysteria2 obfuscation")
+		}
+		mode = obfs
+	default:
+		return fmt.Errorf("unsupported Surge Hysteria2 obfuscation mode %q", obfs)
+	}
+	if value := opts.take("obfs-password"); value != "" {
+		if password != "" && password != value {
+			return errors.New("conflicting Surge Hysteria2 obfuscation")
+		}
+		password = value
+	}
+	if mode != "" {
+		obj["obfs"] = map[string]any{"type": mode, "password": password}
 	}
 	if ports := opts.take("port-hopping"); ports != "" {
-		var ranges []string
-		for _, value := range strings.Split(ports, ";") {
-			ranges = append(ranges, strings.ReplaceAll(strings.TrimSpace(value), "-", ":"))
+		list, err := portRangeList(ports)
+		if err != nil {
+			return err
 		}
-		obj["server_ports"] = ranges
+		obj["server_ports"] = list
 		interval := cmp.Or(opts.take("port-hopping-interval"), "30")
 		seconds, err := strconv.Atoi(interval)
 		if err != nil || seconds <= 0 {

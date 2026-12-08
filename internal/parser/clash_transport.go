@@ -10,12 +10,17 @@ import (
 )
 
 func (p clashProxy) addTLS(obj map[string]any, typ string) error {
-	enabled := p.TLS || p.Reality != nil || typ == "trojan" || typ == "hysteria2" || typ == "anytls"
+	enabled := p.TLS || p.Reality != nil || typ == "trojan" || typ == "hysteria2" || typ == "hysteria" || typ == "tuic" || typ == "anytls"
 	if !enabled {
 		return nil
 	}
 	if typ == "shadowsocks" {
-		return errors.New("Clash Shadowsocks TLS requires a supported plugin")
+		// A bare tls switch without a TLS-capable plugin is ignored by mihomo
+		// and reported as an aggregated warning by parseClash.
+		if p.Reality != nil {
+			return errors.New("Clash Shadowsocks TLS requires a supported plugin")
+		}
+		return nil
 	}
 	tls := map[string]any{"enabled": true}
 	if name := cmp.Or(p.SNI, p.ServerName); name != "" {
@@ -28,8 +33,11 @@ func (p clashProxy) addTLS(obj map[string]any, typ string) error {
 		tls["alpn"] = p.ALPN
 	}
 	// QUIC uses its own TLS handshake, not a uTLS ClientHello profile.
-	if p.Fingerprint != "" && typ != "hysteria2" {
+	if p.Fingerprint != "" && !quicProtocol(typ) {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": p.Fingerprint}
+	}
+	if p.DisableSNI && typ == "tuic" {
+		tls["disable_sni"] = true
 	}
 	if p.Reality != nil {
 		if typ != "vless" {
@@ -44,10 +52,16 @@ func (p clashProxy) addTLS(obj map[string]any, typ string) error {
 	return nil
 }
 
+// quicProtocol reports whether the protocol runs over QUIC, whose handshake
+// owns TLS and therefore accepts neither uTLS profiles nor plain TCP transports.
+func quicProtocol(typ string) bool {
+	return typ == "hysteria2" || typ == "hysteria" || typ == "tuic"
+}
+
 func (p clashProxy) addTransport(obj map[string]any, typ string) error {
 	network := cmp.Or(p.Network, "tcp")
 	if network == "tcp" {
-		if p.WS != nil || p.GRPC != nil {
+		if p.WS != nil || p.GRPC != nil || p.H2 != nil {
 			return errors.New("Clash transport options require the matching network")
 		}
 		return nil
@@ -57,7 +71,7 @@ func (p clashProxy) addTransport(obj map[string]any, typ string) error {
 	}
 	switch network {
 	case "ws":
-		if p.GRPC != nil {
+		if p.GRPC != nil || p.H2 != nil {
 			return errors.New("conflicting Clash transport options")
 		}
 		transport := map[string]any{"type": "ws"}
@@ -104,7 +118,7 @@ func (p clashProxy) addTransport(obj map[string]any, typ string) error {
 		}
 		obj["transport"] = transport
 	case "grpc":
-		if p.WS != nil {
+		if p.WS != nil || p.H2 != nil {
 			return errors.New("conflicting Clash transport options")
 		}
 		transport := map[string]any{"type": "grpc"}
@@ -112,8 +126,22 @@ func (p clashProxy) addTransport(obj map[string]any, typ string) error {
 			transport["service_name"] = p.GRPC.ServiceName
 		}
 		obj["transport"] = transport
+	case "h2":
+		if p.WS != nil || p.GRPC != nil {
+			return errors.New("conflicting Clash transport options")
+		}
+		transport := map[string]any{"type": "http"}
+		if p.H2 != nil {
+			if len(p.H2.Host) > 0 {
+				transport["host"] = p.H2.Host
+			}
+			if p.H2.Path != "" {
+				transport["path"] = p.H2.Path
+			}
+		}
+		obj["transport"] = transport
 	default:
-		return errors.New("unsupported Clash transport; supported networks are tcp, ws and grpc")
+		return errors.New("unsupported Clash transport; supported networks are tcp, ws, grpc and h2")
 	}
 	return nil
 }

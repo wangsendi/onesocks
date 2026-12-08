@@ -67,7 +67,7 @@ func TestRequiredNodeFields(t *testing.T) {
 
 func TestPortRangeList(t *testing.T) {
 	list, err := portRangeList("20000-40000, 50000;60000-60001")
-	if err != nil || len(list) != 3 || list[0] != "20000:40000" || list[1] != "50000" || list[2] != "60000:60001" {
+	if err != nil || len(list) != 3 || list[0] != "20000:40000" || list[1] != "50000:50000" || list[2] != "60000:60001" {
 		t.Fatalf("unexpected ranges: %v, %v", list, err)
 	}
 	for _, bad := range []string{"abc-x", "60000-4000", ""} {

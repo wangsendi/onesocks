@@ -119,7 +119,7 @@ func TestV2RayUnsupportedEntriesKeepValidNodesAndSafeWarnings(t *testing.T) {
 		`{"protocol":"vless","settings":{"vnext":[]},"proxySettings":{"tag":"DO-NOT-LEAK"}}`,
 		`{"protocol":"vmess","settings":{"vnext":[]},"mux":{"enabled":true}}`,
 		`{"protocol":"trojan","settings":{"servers":[]},"streamSettings":{"network":"xhttp","security":"tls"}}`,
-		`{"protocol":"trojan","settings":{"servers":[]},"streamSettings":{"network":"tcp","tcpSettings":{"header":{"type":"http"}}}}`,
+		`{"protocol":"trojan","settings":{"servers":[]},"streamSettings":{"network":"tcp","tcpSettings":{"header":{"type":"srtp"}}}}`,
 		`{"protocol":"trojan","settings":{"servers":[]},"streamSettings":{"security":"tls","tlsSettings":{"certificates":[{"certificateFile":"/DO-NOT-LEAK"}]}}}`,
 		`{"protocol":"vless","settings":{"vnext":[]},"streamSettings":{"network":"grpc","grpcSettings":{"multiMode":true}}}`,
 		`{"protocol":"shadowsocks","settings":{"servers":[{"address":"127.0.0.1","port":"DO-NOT-LEAK","password":"DO-NOT-LEAK"}]}}`,
@@ -175,6 +175,53 @@ func TestV2RayReality(t *testing.T) {
 	}
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestV2RayHTTPTransportsAndHeaderObfs(t *testing.T) {
+	const vnext = `{"vnext":[{"address":"127.0.0.1","port":443,"users":[{"id":"` + testUUID + `"}]}]}`
+	for _, tc := range []struct{ name, stream, transport string }{
+		{"h2", `{"network":"h2","httpSettings":{"host":["cdn.example.com","alt.example.com"],"path":"/h2"}}`, `{"type":"http","host":["cdn.example.com","alt.example.com"],"path":"/h2"}`},
+		{"http", `{"network":"http","httpSettings":{"path":"/plain"}}`, `{"type":"http","path":"/plain"}`},
+		{"httpupgrade", `{"network":"httpupgrade","httpUpgradeSettings":{"host":"cdn.example.com","path":"/upgrade"}}`, `{"type":"httpupgrade","host":"cdn.example.com","path":"/upgrade"}`},
+		{"header-http", `{"network":"tcp","tcpSettings":{"header":{"type":"http","request":{"method":"POST","path":["/obfs","/alt"],"headers":{"Host":["cdn.example.com","alt.example.com"]}}}}}`, `{"type":"http","host":["cdn.example.com","alt.example.com"],"path":"/obfs","method":"POST"}`},
+		{"header-http-defaults", `{"network":"tcp","tcpSettings":{"header":{"type":"http"}}}`, `{"type":"http","path":"/","method":"GET"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`{"tag":"%s","protocol":"vless","settings":%s,"streamSettings":%s}`, tc.name, vnext, tc.stream)
+			name, obj := outbound(t, input)
+			if name != tc.name {
+				t.Fatalf("tag changed: %q", name)
+			}
+			var want map[string]any
+			if err := json.Unmarshal([]byte(tc.transport), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(obj["transport"], want) {
+				t.Fatalf("transport %v; want %v", obj["transport"], want)
+			}
+			raw, _ := json.Marshal(obj)
+			assertV2RayBuilds(t, []domain.NodeSpec{{Name: name, Outbound: raw}})
+		})
+	}
+}
+
+func TestV2RayUnsupportedNetworksAreNamed(t *testing.T) {
+	for _, network := range []string{"kcp", "quic", "domainsocket", "xhttp"} {
+		input := `{"protocol":"trojan","settings":{"servers":[{"address":"127.0.0.1","port":443,"password":"good"}]},"streamSettings":{"network":"` + network + `"}}`
+		result, err := Parse([]byte(input))
+		if err == nil || len(result.Nodes) != 0 {
+			t.Fatalf("accepted v2ray network %q: warnings=%v error=%v", network, result.Warnings, err)
+		}
+		if !strings.Contains(strings.Join(result.Warnings, " "), fmt.Sprintf("v2ray network %q has no sing-box transport", network)) {
+			t.Fatalf("unnamed rejection for v2ray network %q: %v", network, result.Warnings)
+		}
+	}
+	// Shadowsocks keeps no transport container, so HTTP header obfs cannot ride it.
+	input := `{"protocol":"shadowsocks","settings":{"servers":[{"address":"127.0.0.1","port":8388,"method":"aes-128-gcm","password":"good"}]},"streamSettings":{"network":"tcp","tcpSettings":{"header":{"type":"http"}}}}`
+	result, err := Parse([]byte(input))
+	if err == nil || len(result.Nodes) != 0 || len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "V2Ray Shadowsocks transport cannot be translated") {
+		t.Fatalf("Shadowsocks header obfs was translated: warnings=%v error=%v", result.Warnings, err)
 	}
 }
 

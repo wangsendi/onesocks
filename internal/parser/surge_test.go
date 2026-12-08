@@ -12,6 +12,8 @@ import (
 
 	"onesocks/internal/engine"
 	"onesocks/internal/engine/singbox"
+
+	"github.com/sagernet/sing-box/option"
 )
 
 func TestSurgeProtocolConversionsAndKernelConstruction(t *testing.T) {
@@ -19,14 +21,20 @@ func TestSurgeProtocolConversionsAndKernelConstruction(t *testing.T) {
 	for _, test := range []struct {
 		name, declaration string
 		want              map[string]any
-		tls               bool
+		tls, build        bool
 	}{
-		{"香港SS", "ss, 127.0.0.1, 8388, encrypt-method=aes-128-gcm, password=fixture-password, udp-relay=true", map[string]any{"type": "shadowsocks", "method": "aes-128-gcm", "password": "fixture-password", "server_port": float64(8388)}, false},
-		{"VMess旧握手", "vmess, 127.0.0.1, 443, username=" + testUUID, map[string]any{"type": "vmess", "uuid": testUUID, "security": "aes-128-gcm", "alter_id": float64(1)}, false},
-		{"VLESS", "vless, 127.0.0.1, 443, username=" + testUUID + ", tls=true", map[string]any{"type": "vless", "uuid": testUUID}, true},
-		{"Trojan", "trojan, 127.0.0.1, 443, password=fixture-password", map[string]any{"type": "trojan", "password": "fixture-password"}, true},
-		{"Hysteria2", "hysteria2, 127.0.0.1, 443, password=fixture-password, download-bandwidth=100, salamander-password=obfs-secret", map[string]any{"type": "hysteria2", "password": "fixture-password", "down_mbps": float64(100), "obfs": map[string]any{"type": "salamander", "password": "obfs-secret"}}, true},
-		{"AnyTLS", "anytls, 127.0.0.1, 443, password=fixture-password", map[string]any{"type": "anytls", "password": "fixture-password"}, true},
+		{"香港SS", "ss, 127.0.0.1, 8388, encrypt-method=aes-128-gcm, password=fixture-password, udp-relay=true", map[string]any{"type": "shadowsocks", "method": "aes-128-gcm", "password": "fixture-password", "server_port": float64(8388)}, false, true},
+		{"VMess旧握手", "vmess, 127.0.0.1, 443, username=" + testUUID, map[string]any{"type": "vmess", "uuid": testUUID, "security": "aes-128-gcm", "alter_id": float64(1)}, false, true},
+		{"VLESS", "vless, 127.0.0.1, 443, username=" + testUUID + ", tls=true", map[string]any{"type": "vless", "uuid": testUUID}, true, true},
+		{"Trojan", "trojan, 127.0.0.1, 443, password=fixture-password", map[string]any{"type": "trojan", "password": "fixture-password"}, true, true},
+		{"Hysteria2", "hysteria2, 127.0.0.1, 443, password=fixture-password, download-bandwidth=100, salamander-password=obfs-secret", map[string]any{"type": "hysteria2", "password": "fixture-password", "down_mbps": float64(100), "obfs": map[string]any{"type": "salamander", "password": "obfs-secret"}}, true, true},
+		{"AnyTLS", "anytls, 127.0.0.1, 443, password=fixture-password", map[string]any{"type": "anytls", "password": "fixture-password"}, true, true},
+		// Snell and TUIC have no outbound registration in this application's
+		// sing-box build, so they are verified against the kernel option
+		// structs below instead of a full engine construction.
+		{"Snell", "snell, 127.0.0.1, 443, psk=fixture-password, version=4, obfs=http, obfs-host=cdn.example.test", map[string]any{"type": "snell", "psk": "fixture-password", "version": float64(4), "obfs_mode": "http", "obfs_host": "cdn.example.test"}, false, false},
+		{"TUIC", "tuic, 127.0.0.1, 443, uuid=" + testUUID + ", password=fixture-password, sni=tls.example.test, alpn=h3, congestion-control=bbr", map[string]any{"type": "tuic", "uuid": testUUID, "password": "fixture-password", "congestion_control": "bbr"}, true, false},
+		{"SOCKS5", "socks5, 127.0.0.1, 1080, user=proxy-user, pass=proxy-pass", map[string]any{"type": "socks", "version": "5", "username": "proxy-user", "password": "proxy-pass"}, false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			name, obj := outbound(t, test.name+" = "+test.declaration)
@@ -37,6 +45,9 @@ func TestSurgeProtocolConversionsAndKernelConstruction(t *testing.T) {
 				if !reflect.DeepEqual(obj[key], expected) {
 					t.Errorf("%s=%v, want %v", key, obj[key], expected)
 				}
+			}
+			if !test.tls && obj["tls"] != nil {
+				t.Fatalf("TLS appeared without being requested: %v", obj)
 			}
 			if test.tls {
 				tls, ok := obj["tls"].(map[string]any)
@@ -51,7 +62,26 @@ func TestSurgeProtocolConversionsAndKernelConstruction(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			nodes = append(nodes, engine.Node{ID: fmt.Sprintf("surge-%d", len(nodes)), Outbound: raw})
+			switch obj["type"] {
+			case "snell":
+				var kernel option.SnellOutboundOptions
+				if err := json.Unmarshal(optionJSON(t, obj), &kernel); err != nil || kernel.Version != 4 || kernel.PSK != "fixture-password" || kernel.ObfsOptions.ObfsMode != "http" || kernel.ObfsOptions.ObfsHost != "cdn.example.test" {
+					t.Fatalf("sing-box snell options rejected the node: %+v error=%v", kernel, err)
+				}
+			case "tuic":
+				var kernel option.TUICOutboundOptions
+				if err := json.Unmarshal(optionJSON(t, obj), &kernel); err != nil || kernel.UUID != testUUID || kernel.CongestionControl != "bbr" || kernel.TLS == nil || !kernel.TLS.Enabled || kernel.TLS.ServerName != "tls.example.test" || len(kernel.TLS.ALPN) != 1 || kernel.TLS.ALPN[0] != "h3" {
+					t.Fatalf("sing-box tuic options rejected the node: %+v error=%v", kernel, err)
+				}
+			case "socks":
+				var kernel option.SOCKSOutboundOptions
+				if err := json.Unmarshal(optionJSON(t, obj), &kernel); err != nil || kernel.Version != "5" || kernel.Username != "proxy-user" || kernel.Password != "proxy-pass" {
+					t.Fatalf("sing-box socks options rejected the node: %+v error=%v", kernel, err)
+				}
+			}
+			if test.build {
+				nodes = append(nodes, engine.Node{ID: fmt.Sprintf("surge-%d", len(nodes)), Outbound: raw})
+			}
 		})
 	}
 	client, err := singbox.New(context.Background(), nodes)
@@ -61,6 +91,24 @@ func TestSurgeProtocolConversionsAndKernelConstruction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("converted Surge nodes could not construct sing-box: %v", err)
 	}
+}
+
+// optionJSON drops the outbound union discriminator so a translated node can
+// be decoded directly into a kernel options struct; sing-box's strict option
+// decoder only accepts the union's own unwrapping of that field.
+func optionJSON(t *testing.T, obj map[string]any) []byte {
+	t.Helper()
+	check := make(map[string]any, len(obj))
+	for key, value := range obj {
+		if key != "type" {
+			check[key] = value
+		}
+	}
+	raw, err := json.Marshal(check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func TestSurgeVMessHandshakeDefaultsAndAEAD(t *testing.T) {
@@ -197,8 +245,66 @@ func TestSurgeHysteria2PortHoppingAndObfuscation(t *testing.T) {
 		{", port-hopping-interval=17, gecko-password=obfs-secret", "17s", "gecko"},
 	} {
 		_, obj := outbound(t, "Hop = hysteria2, example.test, 443, password=secret, port-hopping=1234;5000-6000"+test.options)
-		if !reflect.DeepEqual(obj["server_ports"], []any{"1234", "5000:6000"}) || obj["hop_interval"] != test.interval || !reflect.DeepEqual(obj["obfs"], map[string]any{"type": test.obfs, "password": "obfs-secret"}) {
+		if !reflect.DeepEqual(obj["server_ports"], []any{"1234:1234", "5000:6000"}) || obj["hop_interval"] != test.interval || !reflect.DeepEqual(obj["obfs"], map[string]any{"type": test.obfs, "password": "obfs-secret"}) {
 			t.Fatalf("Hysteria2 hopping/obfuscation changed: %v", obj)
+		}
+	}
+	// The obfs spelling is normalized; port ranges share the portRangeList form
+	// with the URI and Clash paths.
+	_, obj := outbound(t, "Hop = hysteria2, example.test, 443, password=secret, port-hopping=1000-2000;3000, port-hopping-interval=17, obfs=Salamander, obfs-password=obfs-secret")
+	if !reflect.DeepEqual(obj["server_ports"], []any{"1000:2000", "3000:3000"}) || obj["hop_interval"] != "17s" || !reflect.DeepEqual(obj["obfs"], map[string]any{"type": "salamander", "password": "obfs-secret"}) {
+		t.Fatalf("normalized Hysteria2 obfuscation or port ranges changed: %v", obj)
+	}
+	_, obj = outbound(t, "None = hysteria2, example.test, 443, password=secret, obfs=none, salamander-password=obfs-secret")
+	if !reflect.DeepEqual(obj["obfs"], map[string]any{"type": "salamander", "password": "obfs-secret"}) || obj["server_ports"] != nil || obj["hop_interval"] != nil {
+		t.Fatalf("obfs=none must omit the layer and keep the explicit spelling: %v", obj)
+	}
+	for _, line := range []string{
+		"Bad = hysteria2, example.test, 443, password=secret, obfs=shadowtls",
+		"BadRange = hysteria2, example.test, 443, password=secret, port-hopping=6000-5000",
+		"BadPort = hysteria2, example.test, 443, password=secret, port-hopping=0",
+		"Conflict = hysteria2, example.test, 443, password=secret, obfs=gecko, salamander-password=obfs-secret",
+	} {
+		result, err := Parse([]byte("[Proxy]\n" + line))
+		if err == nil || len(result.Nodes) != 0 || len(result.Warnings) != 1 {
+			t.Fatalf("accepted invalid Hysteria2 line %q: nodes=%d warnings=%v error=%v", line, len(result.Nodes), result.Warnings, err)
+		}
+	}
+}
+
+func TestSurgeSnellTuicSocksEnumsAndLimitsAreNamed(t *testing.T) {
+	_, obj := outbound(t, "Snell6 = snell, example.test, 443, psk=fixture-password, version=6, reuse=true")
+	if obj["version"] != float64(6) || obj["reuse"] != true || obj["obfs_mode"] != nil || obj["tls"] != nil {
+		t.Fatalf("Snell v6 translation changed: %v", obj)
+	}
+	var snell option.SnellOutboundOptions
+	if json.Unmarshal(optionJSON(t, obj), &snell) != nil || snell.Version != 6 || !snell.Reuse || snell.PSK != "fixture-password" {
+		t.Fatalf("sing-box snell options rejected the v6 node: %+v", snell)
+	}
+	_, obj = outbound(t, "TUICreno = tuic, example.test, 443, uuid="+testUUID+", password=fixture-password, congestion-control=new-reno, skip-cert-verify=true")
+	if obj["congestion_control"] != "new_reno" || obj["tls"].(map[string]any)["insecure"] != true {
+		t.Fatalf("Surge new-reno spelling or insecure flag lost: %v", obj)
+	}
+	var tuic option.TUICOutboundOptions
+	if json.Unmarshal(optionJSON(t, obj), &tuic) != nil || tuic.CongestionControl != "new_reno" || tuic.TLS == nil || !tuic.TLS.Insecure {
+		t.Fatalf("sing-box tuic options rejected the new_reno node: %+v", tuic)
+	}
+	for _, test := range []struct{ line, want string }{
+		{"snell, example.test, 443, psk=fixture-password, version=5", `unsupported Surge Snell version "5"`},
+		{"snell, example.test, 443, psk=fixture-password, version=abc", `unsupported Surge Snell version "abc"`},
+		{"snell, example.test, 443, psk=fixture-password, version=4, obfs=quic", `unsupported Surge Snell obfuscation mode "quic"`},
+		{"snell, example.test, 443, psk=fixture-password, version=6, obfs=http", "Surge Snell obfuscation requires version 4"},
+		{"snell, example.test, 443, psk=fixture-password, obfs-host=cdn.example.test", `unsupported Surge proxy option "obfs-host"`},
+		{"snell, example.test, 443, psk=fixture-password, tls=true", "Surge Snell has no TLS option"},
+		{"tuic, example.test, 443, uuid=" + testUUID + ", password=fixture-password, congestion-control=vegas", `unsupported Surge TUIC congestion control "vegas"`},
+		{"tuic, example.test, 443, uuid=" + testUUID + ", password=fixture-password, udp-relay-mode=native", `unsupported Surge proxy option "udp-relay-mode"`},
+		{"socks5-tls, example.test, 1080, user=a, pass=b", "sing-box socks outbound has no TLS option"},
+		{"socks5, example.test, 1080, user=a, pass=b, tls=true", "sing-box socks outbound has no TLS option"},
+		{"mieru, example.test, 443, psk=fixture-password", `unsupported Surge proxy protocol "mieru"`},
+	} {
+		result, err := Parse([]byte("[Proxy]\nfixture = " + test.line + "\n"))
+		if err == nil || len(result.Nodes) != 0 || len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], test.want) {
+			t.Fatalf("line %q: warnings=%v error=%v; want %q", test.line, result.Warnings, err, test.want)
 		}
 	}
 }
@@ -206,7 +312,7 @@ func TestSurgeHysteria2PortHoppingAndObfuscation(t *testing.T) {
 func TestSurgeUnsupportedEntriesDoNotDiscardValidNodesOrLeakSecrets(t *testing.T) {
 	const secret = "DO-NOT-LEAK-SURGE-PASSWORD"
 	for _, invalid := range []string{
-		"unsupported = snell, example.test, 443, psk=" + secret,
+		"unsupported = socks5-tls, example.test, 443, psk=" + secret,
 		"chain = trojan, example.test, 443, password=" + secret + ", underlying-proxy=another",
 		"pin = trojan, example.test, 443, password=" + secret + ", server-cert-fingerprint-sha256=" + strings.Repeat("a", 64),
 		"client = trojan, example.test, 443, password=" + secret + ", client-cert=local-keystore",

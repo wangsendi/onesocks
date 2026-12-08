@@ -293,13 +293,14 @@ func emptyNodeField(value any) bool {
 }
 
 // portRangeList converts provider port ranges ("20000-40000,50000" or
-// semicolon separated) into sing-box server_ports entries ("20000:40000").
+// semicolon separated) into sing-box server_ports entries. The kernel's port
+// parser only accepts ranges, so a single port widens to "n:n".
 func portRangeList(ranges string) ([]any, error) {
 	var list []any
 	for _, piece := range strings.FieldsFunc(ranges, func(r rune) bool { return r == ',' || r == ';' }) {
 		port, ok := parsePort(strings.TrimSpace(piece))
 		if ok {
-			list = append(list, strconv.Itoa(port))
+			list = append(list, strconv.Itoa(port)+":"+strconv.Itoa(port))
 			continue
 		}
 		from, to, found := strings.Cut(strings.TrimSpace(piece), "-")
