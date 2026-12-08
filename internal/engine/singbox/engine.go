@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -152,8 +153,12 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 		bootstrap["prefer_go"] = true
 		route["default_interface"] = opts.OutboundInterface
 	}
+	logOptions := map[string]any{"disabled": true}
+	if os.Getenv("ONESOCKS_ENGINE_DEBUG") == "1" {
+		logOptions = map[string]any{"level": "debug"}
+	}
 	raw := map[string]any{
-		"log":       map[string]any{"disabled": true},
+		"log":       logOptions,
 		"dns":       map[string]any{"servers": []any{bootstrap}},
 		"route":     route,
 		"outbounds": rawOutbounds,
