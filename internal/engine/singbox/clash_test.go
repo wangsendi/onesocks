@@ -65,7 +65,7 @@ func TestRealClashProtocolsAndTransports(t *testing.T) {
 				if err != nil || len(parsed.Nodes) != 1 || len(parsed.Warnings) != 0 {
 					t.Fatalf("Clash parse: %v; warnings=%v", err, parsed.Warnings)
 				}
-				client, err := New(context.Background(), []engine.Node{{ID: "clash", Outbound: parsed.Nodes[0].Outbound}})
+				client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "clash", Outbound: parsed.Nodes[0].Outbound}}, Options{})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -72,7 +72,7 @@ func TestRealProxyProtocols(t *testing.T) {
 			if err != nil || len(parsed.Nodes) != 1 {
 				t.Fatalf("parse protocol config: %v, warnings=%v", err, parsed.Warnings)
 			}
-			client, err := New(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}})
+			client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}}, Options{})
 			if err != nil {
 				t.Fatalf("create real outbound: %v", err)
 			}
@@ -110,12 +110,12 @@ func TestServerFirstAndConcurrentEngineInstances(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes := []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}}
-	first, err := New(context.Background(), nodes)
+	first, err := NewWithOptions(context.Background(), nodes, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = first.Close() })
-	second, err := New(context.Background(), nodes)
+	second, err := NewWithOptions(context.Background(), nodes, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestRealWebSocketAndGRPCTransports(t *testing.T) {
 				if err != nil {
 					t.Fatalf("parse transport configuration: %v (%v)", err, parsed.Warnings)
 				}
-				client, err := New(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}})
+				client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}}, Options{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -213,7 +213,7 @@ func TestMissingOrFailedNodeNeverDialsTargetDirectly(t *testing.T) {
 	port, _ := strconv.Atoi(portText)
 	_ = closed.Close()
 	raw := json.RawMessage(fmt.Sprintf(`{"type":"shadowsocks","server":"127.0.0.1","server_port":%d,"method":"aes-128-gcm","password":"integration-secret"}`, port))
-	client, err := New(context.Background(), []engine.Node{{ID: "bad-node", Outbound: raw}})
+	client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "bad-node", Outbound: raw}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestRealShadowsocksCloseWritePreservesResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := New(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}})
+	client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestRealHTTPAndSOCKSProxies(t *testing.T) {
 			if err != nil || len(parsed.Nodes) != 1 {
 				t.Fatalf("parse proxy document: %v, warnings=%v", err, parsed.Warnings)
 			}
-			client, err := New(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}})
+			client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: parsed.Nodes[0].Outbound}}, Options{})
 			if err != nil {
 				t.Fatalf("create outbound: %v", err)
 			}
@@ -355,7 +355,7 @@ func TestWireGuardEndpointNodes(t *testing.T) {
 	if err != nil || len(parsed.Nodes) != 1 {
 		t.Fatalf("parse wireguard outbound: %v (%v)", err, parsed.Warnings)
 	}
-	client, err := New(context.Background(), []engine.Node{{ID: "warp", Outbound: parsed.Nodes[0].Outbound}})
+	client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "warp", Outbound: parsed.Nodes[0].Outbound}}, Options{})
 	if err != nil {
 		// WireGuard requires the gVisor netstack; plain builds skip this test.
 		if strings.Contains(err.Error(), "with_gvisor") {
@@ -395,7 +395,7 @@ func TestWireGuardEndpointLocalAddressCollisions(t *testing.T) {
 		}
 		return engine.Node{ID: tag, Outbound: parsed.Nodes[0].Outbound}
 	}
-	client, err := New(context.Background(), []engine.Node{profile("warp-1"), profile("warp-2")})
+	client, err := NewWithOptions(context.Background(), []engine.Node{profile("warp-1"), profile("warp-2")}, Options{})
 	if err != nil {
 		if strings.Contains(err.Error(), "with_gvisor") {
 			t.Skip("sing-box build does not include gVisor")
@@ -561,7 +561,7 @@ func newAnyTLSFixture(t *testing.T) engine.Engine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := New(context.Background(), []engine.Node{{ID: "node", Outbound: raw}})
+	client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: raw}}, Options{})
 	if err != nil {
 		t.Fatalf("create AnyTLS outbound: %v", err)
 	}
@@ -630,7 +630,7 @@ func TestBuiltInObfsLocalPluginConfiguration(t *testing.T) {
 			}
 			// This verifies configuration decoding and startup of the embedded
 			// plugin only. It deliberately makes no obfs wire-protocol claim.
-			client, err := New(context.Background(), []engine.Node{{ID: "node", Outbound: raw}})
+			client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: raw}}, Options{})
 			if err != nil {
 				t.Fatalf("built-in obfs-local %s plugin configuration rejected: %v", mode, err)
 			}

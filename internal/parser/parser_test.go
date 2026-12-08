@@ -289,7 +289,7 @@ func TestKernelOwnsProtocolValidation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parser duplicated kernel validation: %v", err)
 			}
-			client, err := singbox.New(context.Background(), []engine.Node{{ID: "node", Outbound: result.Nodes[0].Outbound}})
+			client, err := singbox.NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: result.Nodes[0].Outbound}}, singbox.Options{})
 			if client != nil {
 				_ = client.Close()
 			}
@@ -515,7 +515,7 @@ func TestWireGuardURIConversion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := singbox.New(context.Background(), []engine.Node{{ID: "wg", Outbound: result.Nodes[0].Outbound}})
+	client, err := singbox.NewWithOptions(context.Background(), []engine.Node{{ID: "wg", Outbound: result.Nodes[0].Outbound}}, singbox.Options{})
 	if err != nil {
 		// WireGuard requires the gVisor netstack; plain builds skip this test.
 		if strings.Contains(err.Error(), "with_gvisor") {
@@ -567,7 +567,7 @@ func TestURIKernelConstruction(t *testing.T) {
 	add("hysteria2-ports", "hy2://hy-secret@hy2.example.test:8443?mport=20000-40000%2C50000&hop-interval=30&obfs=salamander&obfs-password=obfs-secret&sni=hy2.example.test")
 	add("vless-http", "vless://"+testUUID+"@vless.example.test:443?security=tls&type=http&host=cdn.example.test&path=%2Fh2")
 	add("httpupgrade", "trojan://trojan-secret@trojan.example.test:443?type=httpupgrade&path=%2Fupgrade&host=cdn.example.test")
-	client, err := singbox.New(context.Background(), nodes)
+	client, err := singbox.NewWithOptions(context.Background(), nodes, singbox.Options{})
 	if err != nil {
 		t.Fatalf("sing-box rejected translated URI nodes: %v", err)
 	}
@@ -580,7 +580,7 @@ func TestURIKernelConstruction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err = singbox.New(context.Background(), []engine.Node{{ID: "tuic", Outbound: result.Nodes[0].Outbound}})
+	client, err = singbox.NewWithOptions(context.Background(), []engine.Node{{ID: "tuic", Outbound: result.Nodes[0].Outbound}}, singbox.Options{})
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown outbound type: tuic") {
 			t.Skip("engine build does not register the TUIC outbound yet")

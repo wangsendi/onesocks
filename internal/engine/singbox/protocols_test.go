@@ -17,7 +17,7 @@ func TestNewProtocolOutboundRegistration(t *testing.T) {
 		"hysteria": `{"type":"hysteria","tag":"h1","server":"127.0.0.1","server_port":443,"auth_str":"pw","up_mbps":10,"down_mbps":50,"server_ports":["20000:40000"],"hop_interval":"30s","tls":{"enabled":true,"server_name":"example.com"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			client, err := New(context.Background(), []engine.Node{{ID: "n", Outbound: []byte(outbound)}})
+			client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "n", Outbound: []byte(outbound)}}, Options{})
 			if err != nil {
 				t.Fatalf("kernel rejected %s outbound: %v", name, err)
 			}

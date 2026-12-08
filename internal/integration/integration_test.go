@@ -20,6 +20,7 @@ import (
 	"onesocks/internal/api"
 	"onesocks/internal/config"
 	"onesocks/internal/domain"
+	"onesocks/internal/engine"
 	"onesocks/internal/engine/singbox"
 	"onesocks/internal/service"
 	"onesocks/internal/socks"
@@ -89,7 +90,9 @@ func testAPIToSOCKSToSingBoxAndRefresh(t *testing.T, format string) {
 	body.Store(fixture("香港01"))
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body.Load().(string)) }))
 	defer source.Close()
-	opts := service.Options{DataDir: t.TempDir(), FetchTimeout: 3 * time.Second, RefreshInterval: time.Hour, DrainTimeout: time.Second, Factory: singbox.New, Version: "test"}
+	opts := service.Options{DataDir: t.TempDir(), FetchTimeout: 3 * time.Second, RefreshInterval: time.Hour, DrainTimeout: time.Second, Factory: func(ctx context.Context, nodes []engine.Node) (engine.Engine, error) {
+		return singbox.NewWithOptions(ctx, nodes, singbox.Options{})
+	}, Version: "test"}
 	manager, err := service.New(context.Background(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +135,7 @@ func testAPIToSOCKSToSingBoxAndRefresh(t *testing.T, format string) {
 	if first.Subscription.URL != source.URL+"/first?token=subscription-token" {
 		t.Fatalf("subscription URL was masked: %q", first.Subscription.URL)
 	}
-	request("POST", "/api/subscribe", domain.SubscriptionInput{URL: source.URL + "/second"}, 201)
+	request("POST", "/api/subscriptions", domain.SubscriptionInput{URL: source.URL + "/second"}, 201)
 	var list domain.NodeList
 	if err := json.Unmarshal(request("GET", "/api/nodes", nil, 200), &list); err != nil {
 		t.Fatal(err)

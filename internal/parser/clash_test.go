@@ -59,7 +59,7 @@ func TestClashProtocols(t *testing.T) {
 				t.Fatalf("got %v; want %v", got, want)
 			}
 			raw, _ := json.Marshal(got)
-			client, err := singbox.New(context.Background(), []engine.Node{{ID: "node", Outbound: raw}})
+			client, err := singbox.NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: raw}}, singbox.Options{})
 			if err != nil {
 				t.Fatalf("actual sing-box rejected translated Clash node: %v", err)
 			}
@@ -161,7 +161,7 @@ func TestClashUpgradedProtocols(t *testing.T) {
 				err = buildWithQuicKernel(context.Background(), raw)
 			} else {
 				var client engine.Engine
-				client, err = singbox.New(context.Background(), []engine.Node{{ID: "node", Outbound: raw}})
+				client, err = singbox.NewWithOptions(context.Background(), []engine.Node{{ID: "node", Outbound: raw}}, singbox.Options{})
 				if err == nil {
 					err = client.Close()
 				}
@@ -357,10 +357,10 @@ func TestClashHTTPAndSnellCredentials(t *testing.T) {
 	if json.Unmarshal(result.Nodes[2].Outbound, &snell) != nil || snell["version"] != float64(6) {
 		t.Fatalf("snell v6 mapping wrong: %s", result.Nodes[2].Outbound)
 	}
-	client, err := singbox.New(context.Background(), []engine.Node{
+	client, err := singbox.NewWithOptions(context.Background(), []engine.Node{
 		{ID: "s", Outbound: result.Nodes[1].Outbound},
 		{ID: "s6", Outbound: result.Nodes[2].Outbound},
-	})
+	}, singbox.Options{})
 	if err != nil {
 		t.Fatalf("kernel rejected snell nodes: %v", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"onesocks/internal/domain"
+	"onesocks/internal/engine"
 	"onesocks/internal/engine/singbox"
 	"onesocks/internal/service"
 	"onesocks/internal/socks"
@@ -31,7 +32,9 @@ func udpService(t *testing.T, drain time.Duration) (*service.Manager, domain.Mut
 	}))
 	t.Cleanup(source.Close)
 	manager, err := service.New(context.Background(), service.Options{
-		DataDir: t.TempDir(), FetchTimeout: 3 * time.Second, RefreshInterval: time.Hour, DrainTimeout: drain, Factory: singbox.New,
+		DataDir: t.TempDir(), FetchTimeout: 3 * time.Second, RefreshInterval: time.Hour, DrainTimeout: drain, Factory: func(ctx context.Context, nodes []engine.Node) (engine.Engine, error) {
+			return singbox.NewWithOptions(ctx, nodes, singbox.Options{})
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

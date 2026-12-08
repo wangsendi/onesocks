@@ -84,7 +84,7 @@ func TestSurgeProtocolConversionsAndKernelConstruction(t *testing.T) {
 			}
 		})
 	}
-	client, err := singbox.New(context.Background(), nodes)
+	client, err := singbox.NewWithOptions(context.Background(), nodes, singbox.Options{})
 	if client != nil {
 		_ = client.Close()
 	}

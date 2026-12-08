@@ -330,7 +330,6 @@ func TestMalformedAndLargeJSONBodies(t *testing.T) {
 		status       int
 	}{
 		{http.MethodPost, "/api/subscriptions", http.StatusCreated},
-		{http.MethodPost, "/api/subscribe", http.StatusCreated},
 		{http.MethodPatch, "/api/subscriptions/s_1", http.StatusOK},
 	} {
 		f := &fakeService{}
@@ -359,7 +358,7 @@ func TestMalformedAndLargeJSONBodies(t *testing.T) {
 func TestRoutesAndPartialUpdate(t *testing.T) {
 	f := &fakeService{}
 	h := New(f, config.Config{})
-	w := request(h, http.MethodPost, "/api/subscribe", `{"name":"test","url":"https://example.com/sub","refresh_interval":"1h","extra":true}`, "")
+	w := request(h, http.MethodPost, "/api/subscriptions", `{"name":"test","url":"https://example.com/sub","refresh_interval":"1h","extra":true}`, "")
 	if w.Code != http.StatusCreated || w.Header().Get("Location") != "/api/subscriptions/s_1" {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
@@ -386,7 +385,7 @@ func TestRoutesAndPartialUpdate(t *testing.T) {
 	if strings.TrimSpace(w.Body.String()) != `{"items":[]}` {
 		t.Fatalf("empty list: %s", w.Body.String())
 	}
-	w = request(h, http.MethodDelete, "/api/subscribe/s_1", "", "")
+	w = request(h, http.MethodDelete, "/api/subscriptions/s_1", "", "")
 	if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
 		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
 	}
@@ -429,8 +428,6 @@ func TestRouteErrorsDoNotRedirectAndPreserveAllow(t *testing.T) {
 		{http.MethodGet, "/api/nodes/n_1/latency", 405, "POST"},
 		{http.MethodGet, "/api/nodes/n_1/ip-check", 405, "POST"},
 		{http.MethodGet, "/api/nodes/probe", 405, "POST"},
-		{http.MethodGet, "/api/subscribe", 405, "POST"},
-		{http.MethodPatch, "/api/subscribe/s_1", 405, "DELETE"},
 		{http.MethodGet, "/api/missing", 404, ""},
 		{http.MethodGet, "/api/nodes/", 404, ""},
 	} {
@@ -477,11 +474,9 @@ func TestMutationHandlersPreserveRequestContext(t *testing.T) {
 	cancel()
 	for _, route := range []struct{ method, path, body string }{
 		{http.MethodPost, "/api/subscriptions", `{"name":"a","url":"https://example.com"}`},
-		{http.MethodPost, "/api/subscribe", `{"name":"a","url":"https://example.com"}`},
 		{http.MethodPatch, "/api/subscriptions/s_1", `{"name":"b"}`},
 		{http.MethodPost, "/api/subscriptions/s_1/refresh", ""},
 		{http.MethodDelete, "/api/subscriptions/s_1", ""},
-		{http.MethodDelete, "/api/subscribe/s_1", ""},
 	} {
 		f := &fakeService{}
 		h := New(f, config.Config{})

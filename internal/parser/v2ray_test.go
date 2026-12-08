@@ -166,7 +166,7 @@ func TestV2RayReality(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := singbox.New(context.Background(), []engine.Node{{ID: "reality", Outbound: result.Nodes[0].Outbound}})
+	client, err := singbox.NewWithOptions(context.Background(), []engine.Node{{ID: "reality", Outbound: result.Nodes[0].Outbound}}, singbox.Options{})
 	if err != nil {
 		if strings.Contains(err.Error(), "uTLS") && strings.Contains(err.Error(), "not included in this build") {
 			t.Skip("Reality runtime construction requires with_utls build tag")
@@ -231,7 +231,7 @@ func assertV2RayBuilds(t *testing.T, specs []domain.NodeSpec) {
 	for i, spec := range specs {
 		nodes = append(nodes, engine.Node{ID: fmt.Sprintf("v2ray-%d", i), Outbound: spec.Outbound})
 	}
-	client, err := singbox.New(context.Background(), nodes)
+	client, err := singbox.NewWithOptions(context.Background(), nodes, singbox.Options{})
 	if err != nil {
 		t.Fatalf("sing-box rejected translated V2Ray node: %v", err)
 	}

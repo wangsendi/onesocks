@@ -88,10 +88,6 @@ type Options struct {
 	NodeIPPreference  string
 }
 
-func New(ctx context.Context, nodes []engine.Node) (engine.Engine, error) {
-	return NewWithOptions(ctx, nodes, Options{})
-}
-
 func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (engine.Engine, error) {
 	var domainResolver any = "bootstrap"
 	switch opts.NodeIPPreference {
