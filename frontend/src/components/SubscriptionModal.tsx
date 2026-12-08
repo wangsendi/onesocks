@@ -1,5 +1,6 @@
 import { Alert, Collapse, Form, Input, Modal } from "antd";
 import { useEffect, useState } from "react";
+import { t } from "../i18n";
 import { useStore } from "../store";
 
 interface SubscriptionValues {
@@ -20,14 +21,16 @@ export default function SubscriptionModal() {
 
   return (
     <Modal
-      title={editing ? "编辑订阅" : "添加订阅"}
-      open={Boolean(editing)}
+      title={editing ? t("subForm.editTitle") : t("subForm.addTitle")}
+      open={state.subFormOpen}
+      centered
+      width={480}
       onCancel={() => useStore.getState().closeDialog("subscription")}
       maskClosable={false}
       keyboard={!state.busy}
       destroyOnHidden
-      okText={editing ? "保存修改" : "添加并拉取"}
-      cancelText="取消"
+      okText={editing ? t("subForm.save") : t("subForm.add")}
+      cancelText={t("action.cancel")}
       confirmLoading={state.busy}
       onOk={() => form.submit()}
     >
@@ -46,16 +49,16 @@ export default function SubscriptionModal() {
         }
       >
         <Form.Item
-          label="订阅链接"
+          label={t("subForm.url")}
           name="url"
           required={!editing}
-          rules={editing ? [] : [{ required: true, message: "请输入订阅链接" }]}
-          extra="支持 Clash / Mihomo、sing-box 和节点链接订阅，自动识别格式。"
+          rules={editing ? [] : [{ required: true, message: t("subForm.urlRequired") }]}
+          extra={t("subForm.urlExtra")}
         >
           <Input.TextArea rows={3} placeholder="https://…" autoComplete="off" spellCheck={false} />
         </Form.Item>
-        <Form.Item label="订阅名称（可选）" name="name">
-          <Input autoComplete="off" placeholder={editing ? "订阅名称" : "自动命名"} />
+        <Form.Item label={t("subForm.name")} name="name">
+          <Input autoComplete="off" placeholder={editing ? t("subForm.namePlaceholderEdit") : t("subForm.namePlaceholderAdd")} />
         </Form.Item>
         <Collapse
           style={{ marginTop: 26 }}
@@ -64,9 +67,9 @@ export default function SubscriptionModal() {
           items={[
             {
               key: "advanced",
-              label: "更新设置",
+              label: t("subForm.advanced"),
               children: (
-                <Form.Item label="自动更新间隔" name="interval">
+                <Form.Item label={t("subForm.interval")} name="interval">
                   <Input placeholder="6h" autoComplete="off" />
                 </Form.Item>
               ),

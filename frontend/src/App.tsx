@@ -8,11 +8,14 @@ import NoticeHost from "./components/NoticeHost";
 import Shell from "./components/Shell";
 import SubscriptionModal from "./components/SubscriptionModal";
 import WarpModal from "./components/WarpModal";
+import { t } from "./i18n";
 import { useStore } from "./store";
 
 export default function Root() {
   const view = useStore((state) => state.view);
   const mode = useStore((state) => state.theme);
+  // Subscribed so a language switch re-renders the skip link copy.
+  useStore((state) => state.lang);
   const start = useStore((state) => state.start);
   const { token } = theme.useToken();
 
@@ -28,7 +31,7 @@ export default function Root() {
   return (
     <>
       <a className="skip-link" href="#main-content">
-        跳到主要内容
+        {t("a11y.skip")}
       </a>
       <NoticeHost />
       {view === "boot" ? <BootPanel /> : view === "login" ? <LoginPanel /> : <Shell />}

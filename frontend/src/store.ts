@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { api, setUnauthorizedHandler } from "./api";
+import { applyLang, currentLang, t } from "./i18n";
+import type { Lang } from "./i18n";
 import type { ApiError } from "./api";
 import type { Config, MutationResult, NodeInfo, NodeList, ProbeKind, Status, SubscriptionInfo, SubscriptionList } from "./types";
 import { defaultAddress } from "./utils";
@@ -45,6 +47,7 @@ export interface StoreState {
   loginPending: boolean;
   loginError: string;
   theme: "light" | "dark";
+  lang: Lang;
   config: Config | null;
   status: Status | null;
   disconnected: boolean;
@@ -66,6 +69,7 @@ export interface StoreState {
   socksAddress: string;
   socksPassword: string;
   editing: SubscriptionInfo | null;
+  subFormOpen: boolean;
   deleting: SubscriptionInfo | null;
   warpOpen: boolean;
   subFormError: string;
@@ -105,6 +109,7 @@ export interface StoreState {
   notify(message: string, error?: boolean, persistent?: boolean): void;
   stopProbes(): void;
   toggleTheme(): void;
+  setLanguage(lang: Lang): void;
   mutate(args: MutateArgs): Promise<void>;
 }
 
@@ -157,13 +162,14 @@ interface MutateArgs {
 
 export const useStore = create<StoreState>((set, get) => ({
   view: "boot",
-  bootMessage: "加载节点与订阅…",
+  bootMessage: t("boot.loading"),
   bootFailed: false,
   session: 0,
   token: "",
   loginPending: false,
   loginError: "",
   theme: initialTheme(),
+  lang: currentLang(),
   config: null,
   status: null,
   disconnected: false,
@@ -185,6 +191,7 @@ export const useStore = create<StoreState>((set, get) => ({
   socksAddress: "",
   socksPassword: "",
   editing: null,
+  subFormOpen: false,
   deleting: null,
   warpOpen: false,
   subFormError: "",
@@ -204,7 +211,7 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   start: async () => {
-    set({ view: "boot", bootFailed: false, bootMessage: "加载节点与订阅…" });
+    set({ view: "boot", bootFailed: false, bootMessage: t("boot.loading") });
     set({ token: savedToken() });
     try {
       if (await get().loadData()) set({ view: "app" });
@@ -252,6 +259,7 @@ export const useStore = create<StoreState>((set, get) => ({
       nodePage: 1,
       socksPassword: "",
       editing: null,
+      subFormOpen: false,
       deleting: null,
       warpOpen: false,
       subFormError: "",
@@ -308,11 +316,11 @@ export const useStore = create<StoreState>((set, get) => ({
   reload: async () => {
     try {
       await get().loadData();
-      get().notify("列表已更新。");
+      get().notify(t("notice.listUpdated"));
     } catch (error) {
       if (!(error as ApiError).unauthorized) {
         set({ disconnected: true });
-        get().notify("加载失败：" + (error as Error).message, true);
+        get().notify(t("notice.loadFailed", { message: (error as Error).message }), true);
       }
     }
   },
@@ -378,7 +386,7 @@ export const useStore = create<StoreState>((set, get) => ({
 
   openSubscriptionForm(subscription = null) {
     if (get().busy) return;
-    set({ editing: subscription, subFormError: "" });
+    set({ editing: subscription, subFormOpen: true, subFormError: "" });
   },
 
   openDeleteForm(subscription) {
@@ -392,7 +400,7 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   closeDialog(dialog) {
-    if (dialog === "subscription") set({ editing: null });
+    if (dialog === "subscription") set({ editing: null, subFormOpen: false });
     if (dialog === "delete") set({ deleting: null });
     if (dialog === "warp") set({ warpOpen: false });
   },
@@ -413,7 +421,7 @@ export const useStore = create<StoreState>((set, get) => ({
     void get().mutate({
       path: editing ? "/api/subscriptions/" + encodeURIComponent(editing.id) : "/api/subscriptions",
       init: { method: editing ? "PATCH" : "POST", body: JSON.stringify(input) },
-      success: editing ? "订阅已保存。" : (result) => `已添加订阅，导入 ${result.subscription.node_count} 个节点。`,
+      success: editing ? t("notice.subSaved") : (result) => t("notice.subAdded", { count: result.subscription.node_count }),
       dialog: "subscription",
       errorID: true,
     });
@@ -426,7 +434,7 @@ export const useStore = create<StoreState>((set, get) => ({
     void get().mutate({
       path: "/api/subscriptions/" + encodeURIComponent(deleting.id),
       init: { method: "DELETE" },
-      success: "订阅已删除。",
+      success: t("notice.subDeleted"),
       dialog: "delete",
       errorID: true,
     });
@@ -438,7 +446,7 @@ export const useStore = create<StoreState>((set, get) => ({
     void get().mutate({
       path: "/api/warp/register",
       init: { method: "POST", body: JSON.stringify({ count: value }) },
-      success: (result) => `已注册并导入，WARP 订阅现共 ${result.subscription.node_count} 个节点。`,
+      success: (result) => t("notice.warpDone", { count: result.subscription.node_count }),
       dialog: "warp",
       errorID: true,
     });
@@ -448,7 +456,7 @@ export const useStore = create<StoreState>((set, get) => ({
     void get().mutate({
       path: "/api/subscriptions/" + encodeURIComponent(subscription.id) + "/refresh",
       init: { method: "POST" },
-      success: (result) => `订阅已刷新，共 ${result.subscription.node_count} 个节点。`,
+      success: (result) => t("notice.subRefreshed", { count: result.subscription.node_count }),
       refreshID: subscription.id,
     });
   },
@@ -471,7 +479,7 @@ export const useStore = create<StoreState>((set, get) => ({
           get().setFilter("subscription", result.subscription.id);
         }
       } catch (error) {
-        if (!(error as ApiError).unauthorized) get().notify(message + " 列表加载失败：" + (error as Error).message, true);
+        if (!(error as ApiError).unauthorized) get().notify(t("notice.reloadFailed", { message, error: (error as Error).message }), true);
       }
     } catch (error) {
       if (!(error as ApiError).unauthorized && session === get().session) {
@@ -504,6 +512,11 @@ export const useStore = create<StoreState>((set, get) => ({
     } catch {
       /* Theme still applies for this session. */
     }
+  },
+
+  setLanguage(lang) {
+    applyLang(lang);
+    set({ lang });
   },
 }));
 

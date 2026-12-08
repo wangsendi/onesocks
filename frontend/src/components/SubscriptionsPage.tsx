@@ -1,144 +1,134 @@
-import { Button, Empty, Flex, Space, Table, Typography } from "antd";
+import { Button, Empty, Space, Table, Typography } from "antd";
 import type { TableProps } from "antd";
+import { useState } from "react";
+import { t } from "../i18n";
 import { useStore } from "../store";
 import type { SubscriptionInfo } from "../types";
-import { dateTime, formatBytes } from "../utils";
+import { ListCard, PageShell, SUBSCRIPTIONS_TABLE_SCROLL_X, SUBSCRIPTIONS_TABLE_SCROLL_Y, SubscriptionSyncCell, SubscriptionTrafficCell, Toolbar } from "./ui";
 
-function trafficCell(subscription: SubscriptionInfo) {
-  const traffic = subscription.traffic;
-  if (!traffic) {
-    return <Typography.Text type="secondary">流量未提供</Typography.Text>;
-  }
-  const used =
-    traffic.upload_bytes != null && traffic.download_bytes != null ? traffic.upload_bytes + traffic.download_bytes : null;
-  const total = traffic.total_bytes != null && traffic.total_bytes > 0 ? traffic.total_bytes : null;
-  const remaining = used != null && total != null ? Math.max(0, total - used) : null;
-  const expiry = traffic.expires_at ? new Date(traffic.expires_at) : null;
-  const expired = !!expiry && expiry <= new Date();
-  const expiryText = expiry
-    ? (expired ? "已到期 · " : "到期 ") +
-      expiry.toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
-    : "到期时间未提供";
-  const detail = [
-    used != null && remaining != null ? "已用 " + formatBytes(used) : "",
-    total != null ? "总计 " + formatBytes(total) : "总额未提供",
-  ]
-    .filter(Boolean)
-    .join(" / ");
-  return (
-    <div
-      title={[
-        "服务商统计，更新于 " + dateTime(subscription.last_success_at),
-        traffic.upload_bytes != null ? "上传 " + formatBytes(traffic.upload_bytes) : "上传量未提供",
-        traffic.download_bytes != null ? "下载 " + formatBytes(traffic.download_bytes) : "下载量未提供",
-      ].join("\n")}
-    >
-      <Typography.Text strong>
-        {remaining != null ? "剩余 " + formatBytes(remaining) : used != null ? "已用 " + formatBytes(used) : "用量未提供"}
-      </Typography.Text>
-      <Typography.Text type="secondary" style={{ display: "block", fontSize: 11, marginTop: 4 }}>
-        {detail}
-      </Typography.Text>
-      <Typography.Text type={expired ? "danger" : "secondary"} style={{ display: "block", fontSize: 11, marginTop: 4 }}>
-        {expiryText}
-      </Typography.Text>
-    </div>
-  );
-}
-
-function syncCell(subscription: SubscriptionInfo) {
-  return (
-    <div>
-      <Typography.Text type={subscription.last_error ? "warning" : "success"} style={{ fontSize: 11 }}>
-        {subscription.last_error ? "更新失败" : subscription.last_success_at ? "已同步" : "尚未同步"}
-      </Typography.Text>
-      <Typography.Text type="secondary" style={{ display: "block", fontSize: 11, marginTop: 4 }}>
-        最近成功 {dateTime(subscription.last_success_at)}
-      </Typography.Text>
-      {subscription.last_error && (
-        <Typography.Text type="danger" style={{ display: "block", fontSize: 11, marginTop: 4, overflowWrap: "anywhere" }}>
-          {subscription.last_error}
-        </Typography.Text>
-      )}
-    </div>
-  );
-}
-
+// The subscriptions table keeps its pager in component state: the store's
+// nodePage belongs to the nodes table and the store semantics stay untouched.
 export default function SubscriptionsPage() {
   const state = useStore();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const pages = Math.max(1, Math.ceil(state.subscriptions.length / pageSize));
+  const current = Math.min(page, pages);
+
   const columns: TableProps<SubscriptionInfo>["columns"] = [
     {
-      title: "订阅",
+      title: t("sub.col.name"),
       key: "name",
+      width: 150,
+      ellipsis: true,
       render: (_, subscription) => (
-        <div>
-          <Typography.Text strong>{subscription.name}</Typography.Text>
-          <div
-            title={subscription.url}
-            style={{ fontFamily: "ui-monospace, monospace", fontSize: 11, marginTop: 4, overflowWrap: "anywhere", whiteSpace: "normal" }}
-          >
-            {subscription.url}
-          </div>
-          <Typography.Text type="secondary" style={{ display: "block", fontSize: 11, marginTop: 4 }}>
-            每 {subscription.refresh_interval} 自动更新
-          </Typography.Text>
-        </div>
+        <Typography.Text strong ellipsis={{ tooltip: subscription.name }} style={{ maxWidth: "100%" }}>
+          {subscription.name}
+        </Typography.Text>
       ),
     },
-    { title: "节点", key: "count", render: (_, subscription) => subscription.node_count },
-    { title: "流量 / 到期", key: "traffic", render: (_, subscription) => trafficCell(subscription) },
-    { title: "同步状态", key: "sync", render: (_, subscription) => syncCell(subscription) },
     {
-      title: "操作",
+      title: t("sub.col.url"),
+      key: "url",
+      width: 290,
+      ellipsis: true,
+      render: (_, subscription) => (
+        <Typography.Text code ellipsis={{ tooltip: subscription.url }} style={{ maxWidth: "100%", fontSize: 12 }}>
+          {subscription.url}
+        </Typography.Text>
+      ),
+    },
+    { title: t("sub.col.count"), key: "count", width: 60, align: "right", ellipsis: true, render: (_, subscription) => subscription.node_count },
+    {
+      title: t("sub.col.traffic"),
+      key: "traffic",
+      width: 330,
+      ellipsis: true,
+      render: (_, subscription) => <SubscriptionTrafficCell subscription={subscription} />,
+    },
+    {
+      title: t("sub.col.sync"),
+      key: "sync",
+      width: 220,
+      ellipsis: true,
+      render: (_, subscription) => <SubscriptionSyncCell subscription={subscription} />,
+    },
+    {
+      title: t("col.actions"),
       key: "actions",
+      width: 180,
       align: "right",
       render: (_, subscription) => (
-        <Space size={4} wrap>
+        <Space size={4}>
           <Button
             type="text"
             size="small"
             disabled={state.busy}
             loading={state.pendingRefresh === subscription.id}
+            aria-label={`${t("sub.refresh")} ${subscription.name}`}
             onClick={() => useStore.getState().refreshSubscription(subscription)}
           >
-            刷新
+            {t("sub.refresh")}
           </Button>
           <Button type="text" size="small" disabled={state.busy} onClick={() => useStore.getState().openSubscriptionForm(subscription)}>
-            编辑
+            {t("sub.edit")}
           </Button>
           <Button type="text" size="small" danger disabled={state.busy} onClick={() => useStore.getState().openDeleteForm(subscription)}>
-            删除
+            {t("sub.delete")}
           </Button>
         </Space>
       ),
     },
   ];
+
   return (
-    <section className="subscription-panel" aria-label="订阅管理">
-      <Flex justify="space-between" align="center" gap={20} style={{ padding: "3px 0 22px" }}>
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          订阅来源
-        </Typography.Title>
-        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-          共 {state.subscriptions.length} 个订阅
-        </Typography.Text>
-      </Flex>
-      <Table<SubscriptionInfo>
-        rowKey="id"
-        columns={columns}
-        dataSource={state.subscriptions}
-        loading={state.loading}
-        pagination={false}
-        locale={{
-          emptyText: (
-            <Empty description="还没有订阅">
-              <Button type="primary" onClick={() => useStore.getState().openSubscriptionForm()}>
-                添加订阅
-              </Button>
-            </Empty>
-          ),
-        }}
+    <PageShell label={t("nav.subscriptions")}>
+      <Toolbar
+        actions={
+          <>
+            <Button disabled={state.busy} onClick={() => useStore.getState().openWarpForm()}>
+              {t("sub.addWarp")}
+            </Button>
+            <Button type="primary" disabled={state.busy} onClick={() => useStore.getState().openSubscriptionForm()}>
+              {t("sub.add")}
+            </Button>
+          </>
+        }
       />
-    </section>
+      <ListCard>
+        <Table<SubscriptionInfo>
+          size="middle"
+          rowKey="id"
+          tableLayout="fixed"
+          scroll={{ x: SUBSCRIPTIONS_TABLE_SCROLL_X, y: SUBSCRIPTIONS_TABLE_SCROLL_Y }}
+          columns={columns}
+          dataSource={state.subscriptions}
+          loading={state.loading}
+          locale={{
+            emptyText: (
+              <Empty description={t("empty.noSubscriptions")}>
+                <Button type="primary" onClick={() => useStore.getState().openSubscriptionForm()}>
+                  {t("sub.add")}
+                </Button>
+              </Empty>
+            ),
+          }}
+          pagination={{
+            current,
+            pageSize,
+            total: state.subscriptions.length,
+            showSizeChanger: true,
+            pageSizeOptions: [10, 20, 50, 100],
+            showQuickJumper: pages > 5,
+            onChange: (next, size) => {
+              if (size !== pageSize) {
+                setPageSize(size);
+                setPage(1);
+              } else setPage(next);
+            },
+          }}
+        />
+      </ListCard>
+    </PageShell>
   );
 }

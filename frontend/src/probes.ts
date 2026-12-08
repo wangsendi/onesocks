@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { t } from "./i18n";
 import { filteredNodes } from "./nodes";
 import { probeControllers, useStore } from "./store";
 import type { BatchJob } from "./store";
@@ -21,9 +22,9 @@ function applyProbeResult(id: string, kind: ProbeKind, node?: NodeInfo): boolean
   if (index < 0) return false;
   const field = fieldOf(kind);
   const detail = node?.[field];
-  if (node?.id !== id || !detail?.checked_at) throw new Error("检测接口未返回结果");
-  if (!detail.error && kind === "ip-check" && !(detail as IPCheckResult).data?.ip_info?.ip) throw new Error("检测接口未返回结果");
-  if (!detail.error && kind === "latency" && (detail as LatencyResult).milliseconds == null) throw new Error("检测接口未返回结果");
+  if (node?.id !== id || !detail?.checked_at) throw new Error(t("probe.noResult"));
+  if (!detail.error && kind === "ip-check" && !(detail as IPCheckResult).data?.ip_info?.ip) throw new Error(t("probe.noResult"));
+  if (!detail.error && kind === "latency" && (detail as LatencyResult).milliseconds == null) throw new Error(t("probe.noResult"));
   const nodes = state.nodes.slice();
   nodes[index] = { ...nodes[index], [field]: detail };
   useStore.setState({ nodes });
@@ -68,7 +69,7 @@ export async function probeNode(id: string, kind: ProbeKind): Promise<boolean> {
     if (currentSession === useStore.getState().session && (error as Error).name !== "AbortError" && !(error as { unauthorized?: boolean }).unauthorized) {
       markFailed(id, kind, (error as Error).message);
       if (!useStore.getState().batch && useStore.getState().detailID !== id) {
-        useStore.getState().notify("检测失败：" + (error as Error).message, true);
+        useStore.getState().notify(t("probe.failedNotice", { message: (error as Error).message }), true);
       }
     }
     return false;
@@ -92,7 +93,7 @@ export async function probeFiltered(kind: ProbeKind, incompleteOnly = false) {
     probeControllers.set(id + ":" + kind, controller);
     probes[id + ":" + kind] = true;
   }
-  useStore.setState({ batch: job, probes, probeProgress: `正在检测 0 / ${ids.length}` });
+  useStore.setState({ batch: job, probes, probeProgress: t("probe.progress", { done: 0, total: ids.length }) });
   const finish = (id: string, result?: NodeInfo, message?: string) => {
     const state = useStore.getState();
     if (state.batch !== job || probeControllers.get(id + ":" + kind) !== controller) return;
@@ -105,7 +106,7 @@ export async function probeFiltered(kind: ProbeKind, incompleteOnly = false) {
     }
     dropProbeKey(id, kind);
     job.done++;
-    useStore.setState({ probeProgress: `正在检测 ${job.done} / ${ids.length}` });
+    useStore.setState({ probeProgress: t("probe.progress", { done: job.done, total: ids.length }) });
   };
   try {
     await api<ProbeItem>(
@@ -113,7 +114,7 @@ export async function probeFiltered(kind: ProbeKind, incompleteOnly = false) {
       { method: "POST", body: JSON.stringify({ ids, kind }), signal: controller.signal },
       (item) => finish(item.id, item.node, item.error?.message),
     );
-    for (const id of ids) finish(id, undefined, "检测接口未返回结果");
+    for (const id of ids) finish(id, undefined, t("probe.noResult"));
   } catch (error) {
     if (
       currentSession === useStore.getState().session &&
@@ -130,8 +131,8 @@ export async function probeFiltered(kind: ProbeKind, incompleteOnly = false) {
       useStore.setState({
         batch: null,
         probeProgress: job.stopped
-          ? `已停止 · ${job.done} / ${ids.length}`
-          : `检测完成 · ${job.done - job.failed} 成功${job.failed ? " / " + job.failed + " 失败" : ""}`,
+          ? t("probe.stopped", { done: job.done, total: ids.length })
+          : t("probe.done", { success: job.done - job.failed }) + (job.failed ? t("probe.doneFailed", { failed: job.failed }) : ""),
       });
     }
   }

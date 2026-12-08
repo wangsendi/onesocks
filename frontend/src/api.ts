@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useStore } from "./store";
 
 let onUnauthorized = (_message: string) => {};
@@ -10,7 +11,7 @@ export interface ApiError extends Error {
 }
 
 function unauthorizedError(): ApiError {
-  const error = new Error("需要登录") as ApiError;
+  const error = new Error(t("api.unauthorized")) as ApiError;
   error.unauthorized = true;
   return error;
 }
@@ -27,7 +28,7 @@ export async function api<T = unknown>(
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, { ...options, headers, cache: "no-store", credentials: "same-origin" });
   if (response.status === 401) {
-    if (currentSession === useStore.getState().session) onUnauthorized(token ? "API token 无效" : "");
+    if (currentSession === useStore.getState().session) onUnauthorized(token ? t("api.tokenInvalid") : "");
     throw unauthorizedError();
   }
   if (response.status === 204) return null;
@@ -57,9 +58,9 @@ export async function api<T = unknown>(
     /* Keep the undefined result so the status-specific error wins. */
   }
   if (!response.ok) {
-    const message = (result as { error?: { message?: string } })?.error?.message || `请求失败（HTTP ${response.status}）`;
+    const message = (result as { error?: { message?: string } })?.error?.message || t("api.requestFailed", { status: response.status });
     throw new Error(message);
   }
-  if (result === undefined) throw new Error("服务返回了无效的 JSON。");
+  if (result === undefined) throw new Error(t("api.invalidJSON"));
   return result as T;
 }

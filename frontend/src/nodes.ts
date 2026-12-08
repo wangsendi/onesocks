@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useStore } from "./store";
 import type { Filters, StoreState } from "./store";
 import type { NodeInfo } from "./types";
@@ -69,7 +70,7 @@ export function countryOptions(state: StoreState, selected: string): SelectOptio
     const key = String(info?.country_code || info?.country || "").toUpperCase();
     if (key) countries.set(key, countryName(info));
   }
-  return filterOptions([...countries].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")), selected, "全部地区");
+  return filterOptions([...countries].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")), selected, t("filter.allCountries"));
 }
 
 export async function exportNodes(format: "csv" | "txt" | "json") {
@@ -97,23 +98,23 @@ export async function exportNodes(format: "csv" | "txt" | "json") {
     } else {
       type Row = (typeof rows)[number];
       const fields: [string, (node: Row) => unknown][] = [
-        ["节点名称", (node) => node.name],
-        ["用户名", (node) => node.username],
-        ["订阅", (node) => node.subscription_name],
-        ["订阅链接", (node) => node.subscription_url],
-        ["协议", (node) => node.protocol],
-        ["SOCKS5 链接", (node) => node.socks5],
-        ["出口 IP", (node) => ipReport(node)?.ip_info?.ip],
-        ["国家/地区", (node) => countryName(ipReport(node)?.ip_info)],
-        ["城市", (node) => ipReport(node)?.ip_info?.city],
-        ["延迟(ms)", nodeLatency],
-        ["评分", nodeScore],
-        ["风险结论", (node) => ipReport(node)?.verdict],
-        ["信誉", (node) => ipReport(node)?.reputation],
-        ["延迟检测时间", (node) => node.latency?.checked_at],
-        ["延迟错误", (node) => node.latency?.error],
-        ["IP 检测时间", (node) => node.ip_check?.checked_at],
-        ["IP 检测错误", (node) => node.ip_check?.error],
+        [t("export.field.name"), (node) => node.name],
+        [t("export.field.username"), (node) => node.username],
+        [t("export.field.subscription"), (node) => node.subscription_name],
+        [t("export.field.subscriptionUrl"), (node) => node.subscription_url],
+        [t("export.field.protocol"), (node) => node.protocol],
+        [t("export.field.socks"), (node) => node.socks5],
+        [t("export.field.exitIP"), (node) => ipReport(node)?.ip_info?.ip],
+        [t("export.field.country"), (node) => countryName(ipReport(node)?.ip_info)],
+        [t("export.field.city"), (node) => ipReport(node)?.ip_info?.city],
+        [t("export.field.latency"), nodeLatency],
+        [t("export.field.score"), nodeScore],
+        [t("export.field.verdict"), (node) => ipReport(node)?.verdict],
+        [t("export.field.reputation"), (node) => ipReport(node)?.reputation],
+        [t("export.field.latencyTime"), (node) => node.latency?.checked_at],
+        [t("export.field.latencyError"), (node) => node.latency?.error],
+        [t("export.field.ipTime"), (node) => node.ip_check?.checked_at],
+        [t("export.field.ipError"), (node) => node.ip_check?.error],
       ];
       const csv = (value: unknown) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
       content =
@@ -133,19 +134,22 @@ export async function exportNodes(format: "csv" | "txt" | "json") {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
-    state.notify(`已导出 ${rows.length} 个节点`);
+    state.notify(t("notice.exported", { count: rows.length }));
   } catch (error) {
-    state.notify("导出失败：" + (error as Error).message, true);
+    state.notify(t("notice.exportFailed", { message: (error as Error).message }), true);
   }
 }
 
-export const sortOptions: SelectOption[] = [
-  { value: "", label: "默认排序" },
-  { value: "name", label: "名称排序" },
-  { value: "latency-asc", label: "延迟从低到高" },
-  { value: "latency-desc", label: "延迟从高到低" },
-  { value: "score-asc", label: "评分从低到高" },
-  { value: "score-desc", label: "评分从高到低" },
-];
+// Labels resolve at call time so a language switch re-renders with new copy.
+export function sortOptions(): SelectOption[] {
+  return [
+    { value: "", label: t("sort.default") },
+    { value: "name", label: t("sort.name") },
+    { value: "latency-asc", label: t("sort.latencyAsc") },
+    { value: "latency-desc", label: t("sort.latencyDesc") },
+    { value: "score-asc", label: t("sort.scoreAsc") },
+    { value: "score-desc", label: t("sort.scoreDesc") },
+  ];
+}
 
 export const extraFilterKeys: (keyof Filters)[] = ["protocol", "country", "latencyStatus", "ipStatus", "latencyMax", "scoreMax"];

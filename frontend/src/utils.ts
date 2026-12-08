@@ -1,23 +1,24 @@
+import { intlLocale, t } from "./i18n";
 import type { StoreState } from "./store";
 import type { IPCheckResult, IPInfo, IPReport, LatencyResult, NodeInfo } from "./types";
 
 export function duration(seconds: number): string {
   const minutes = Math.floor(Math.max(0, seconds) / 60);
-  if (minutes < 1) return "不到 1 分钟";
-  if (minutes < 60) return minutes + " 分钟";
-  if (minutes < 1440) return Math.floor(minutes / 60) + " 小时 " + (minutes % 60) + " 分钟";
-  return Math.floor(minutes / 1440) + " 天 " + Math.floor((minutes % 1440) / 60) + " 小时";
+  if (minutes < 1) return t("duration.underMinute");
+  if (minutes < 60) return t("duration.minutes", { m: minutes });
+  if (minutes < 1440) return t("duration.hoursMinutes", { h: Math.floor(minutes / 60), m: minutes % 60 });
+  return t("duration.daysHours", { d: Math.floor(minutes / 1440), h: Math.floor((minutes % 1440) / 60) });
 }
 
 export function dateTime(value?: string | null): string {
-  if (!value) return "尚未更新";
-  return new Date(value).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  if (!value) return t("time.neverUpdated");
+  return new Date(value).toLocaleString(intlLocale(), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
 export function formatBytes(value: number): string {
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
   const index = value > 0 ? Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1) : 0;
-  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(value / 1024 ** index) + " " + units[index];
+  return new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: 2 }).format(value / 1024 ** index) + " " + units[index];
 }
 
 export function countryName(info?: IPInfo | null): string {
@@ -98,7 +99,7 @@ export function connectionValues(
     address.hash ||
     (address.pathname && address.pathname !== "/")
   ) {
-    throw new Error("代理地址无效");
+    throw new Error(t("connection.invalidAddress"));
   }
   const password = socksPassword || configuredPassword || "anything";
   const link = `socks5://${encodeURIComponent(node.username)}:${encodeURIComponent(password)}@${address.host}`;
@@ -138,5 +139,5 @@ export async function copyText(
       }
     }
   }
-  setHint(copied ? label + "已复制。" : "复制失败", !copied);
+  setHint(copied ? t("copy.success", { label }) : t("copy.failed"), !copied);
 }

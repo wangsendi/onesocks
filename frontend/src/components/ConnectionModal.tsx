@@ -1,29 +1,32 @@
 import { Button, Collapse, Descriptions, Flex, Input, Modal, Segmented, Space, Tabs, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { theme } from "antd";
+import { t } from "../i18n";
+import type { MsgKey } from "../i18n";
 import { probeNode } from "../probes";
 import { useStore } from "../store";
 import type { DetailPage } from "../store";
 import type { IPInfo, IPReport, NodeInfo } from "../types";
 import { connectionValues, copyText, countryName, dateTime, nodeName, probePending, scoreText, sourceName } from "../utils";
+import { LabeledField, ProtocolTag } from "./ui";
 
-const verdicts: Record<string, string> = {
-  clean: "未发现明显代理特征",
-  suspicious: "存在可疑特征",
-  vpn_likely: "较明显的代理特征",
-  vpn_detected: "检测到代理 / VPN 特征",
+const verdictKeys: Record<string, MsgKey> = {
+  clean: "verdict.clean",
+  suspicious: "verdict.suspicious",
+  vpn_likely: "verdict.vpnLikely",
+  vpn_detected: "verdict.vpnDetected",
 };
 
-const reputations: Record<string, string> = { allowlist: "白名单", greylist: "灰名单", blocklist: "黑名单" };
+const reputationKeys: Record<string, MsgKey> = { allowlist: "reputation.allowlist", greylist: "reputation.greylist", blocklist: "reputation.blocklist" };
 
-const flagEntries: [keyof IPReport, string][] = [
-  ["is_vpn", "VPN"],
-  ["is_proxy", "代理"],
-  ["is_tor", "Tor"],
-  ["is_relay", "中继"],
-  ["is_hosting", "托管 / 机房"],
-  ["is_crawler", "爬虫"],
-  ["is_satellite", "卫星网络"],
+const flagEntries: [keyof IPReport, MsgKey][] = [
+  ["is_vpn", "flag.vpn"],
+  ["is_proxy", "flag.proxy"],
+  ["is_tor", "flag.tor"],
+  ["is_relay", "flag.relay"],
+  ["is_hosting", "flag.hosting"],
+  ["is_crawler", "flag.crawler"],
+  ["is_satellite", "flag.satellite"],
 ];
 
 function detailValue(value: unknown): string {
@@ -56,40 +59,42 @@ function Diagnostics({ node }: { node: NodeInfo }) {
   const info: IPInfo = data?.ip_info || {};
   const signals = data?.signals || [];
   const line = "1px solid " + token.colorBorderSecondary;
+  const verdict = verdictKeys[data?.verdict ?? ""];
+  const reputation = reputationKeys[data?.reputation ?? ""];
   const fieldEntries: [string, unknown][] = [
-    ["检测结论", verdicts[data?.verdict ?? ""] ? verdicts[data?.verdict ?? ""] + "（" + data?.verdict + "）" : data?.verdict],
-    ["信誉状态", reputations[data?.reputation ?? ""] ? reputations[data?.reputation ?? ""] + "（" + data?.reputation + "）" : data?.reputation],
-    ["置信值", data?.confidence],
-    ["国家 / 地区", [info.country, info.country_code].filter(Boolean).join(" / ")],
-    ["城市", info.city],
-    ["经纬度", info.lat != null && info.lon != null ? info.lat + ", " + info.lon : null],
-    ["自治系统", info.asn],
-    ["所属组织", info.org],
-    ["网络运营商", info.isp],
-    ["网络类型", info.type],
-    ["VPN 信息源", info.vpn_provider_sources?.join("、")],
-    ["基础 VPN 标记", info.is_vpn == null ? null : info.is_vpn ? "是" : "否"],
-    ["基础代理标记", info.is_proxy == null ? null : info.is_proxy ? "是" : "否"],
-    ["滥用联系邮箱", info.abuse_contact],
-    ["所属网段", info.prefix],
-    ["网段持有者", info.prefix_holder],
-    ["检测模式", data?.mode || "full"],
-    ["请求编号", data?.request_id],
+    [t("field.verdict"), verdict ? t(verdict) + "（" + data?.verdict + "）" : data?.verdict],
+    [t("field.reputation"), reputation ? t(reputation) + "（" + data?.reputation + "）" : data?.reputation],
+    [t("field.confidence"), data?.confidence],
+    [t("field.country"), [info.country, info.country_code].filter(Boolean).join(" / ")],
+    [t("field.city"), info.city],
+    [t("field.coords"), info.lat != null && info.lon != null ? info.lat + ", " + info.lon : null],
+    [t("field.asn"), info.asn],
+    [t("field.org"), info.org],
+    [t("field.isp"), info.isp],
+    [t("field.netType"), info.type],
+    [t("field.vpnSources"), info.vpn_provider_sources?.join("、")],
+    [t("field.isVpn"), info.is_vpn == null ? null : info.is_vpn ? t("field.yes") : t("field.no")],
+    [t("field.isProxy"), info.is_proxy == null ? null : info.is_proxy ? t("field.yes") : t("field.no")],
+    [t("field.abuse"), info.abuse_contact],
+    [t("field.prefix"), info.prefix],
+    [t("field.prefixHolder"), info.prefix_holder],
+    [t("field.mode"), data?.mode || "full"],
+    [t("field.requestID"), data?.request_id],
   ];
   return (
     <div>
       <Space size={8}>
         <Button disabled={latencyPending} onClick={() => void probeNode(node.id, "latency")}>
-          {latencyPending ? "检测中…" : "延迟探测"}
+          {latencyPending ? t("probe.running") : t("diag.latencyProbe")}
         </Button>
         <Button type="primary" disabled={ipPending} onClick={() => void probeNode(node.id, "ip-check")}>
-          {ipPending ? "检测中…" : "IP 检测"}
+          {ipPending ? t("probe.running") : t("diag.ipCheck")}
         </Button>
       </Space>
       <section style={{ marginTop: 28, paddingTop: 22, borderTop: line }}>
         <Flex justify="space-between" align="center" gap={8}>
           <Typography.Text strong style={{ fontSize: 15 }}>
-            HTTP 延迟
+            {t("diag.latencyTitle")}
           </Typography.Text>
           {latency && (
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -101,13 +106,13 @@ function Diagnostics({ node }: { node: NodeInfo }) {
           type={latency?.error ? "danger" : undefined}
           style={{ display: "block", marginTop: 14, fontSize: latency?.error ? 13 : 24, fontWeight: latency?.error ? 400 : 600, overflowWrap: "anywhere" }}
         >
-          {latencyPending ? "检测中…" : latency?.error || (latency?.milliseconds != null ? latency.milliseconds + " ms" : "未检测")}
+          {latencyPending ? t("probe.running") : latency?.error || (latency?.milliseconds != null ? latency.milliseconds + " ms" : t("diag.untested"))}
         </Typography.Text>
       </section>
       <section style={{ marginTop: 28, paddingTop: 22, borderTop: line }}>
         <Flex justify="space-between" align="center" gap={8}>
           <Typography.Text strong style={{ fontSize: 15 }}>
-            出口 IP
+            {t("diag.ipTitle")}
           </Typography.Text>
           {check && (
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -120,7 +125,7 @@ function Diagnostics({ node }: { node: NodeInfo }) {
             type={check?.error && !ipPending ? "danger" : "secondary"}
             style={{ display: "block", marginTop: 20, fontSize: 13, overflowWrap: "anywhere" }}
           >
-            {ipPending ? "检测中…" : check?.error || "未检测"}
+            {ipPending ? t("probe.running") : check?.error || t("diag.untested")}
           </Typography.Text>
         )}
         {data && (
@@ -146,24 +151,26 @@ function Diagnostics({ node }: { node: NodeInfo }) {
               }}
             >
               <Typography.Text style={{ fontSize: 30, lineHeight: 1.2 }}>{scoreText(data)}</Typography.Text>
-              <Typography.Text style={{ fontSize: 13 }}>风险评分</Typography.Text>
+              <Typography.Text style={{ fontSize: 13 }}>{t("diag.score")}</Typography.Text>
             </div>
             <DescriptionsBlock entries={fieldEntries} />
             <Typography.Title level={5} style={{ margin: "26px 0 0" }}>
-              识别标签
+              {t("diag.flags")}
             </Typography.Title>
             <DescriptionsBlock
-              entries={flagEntries.map(([key, label]) => [label, data[key] == null ? null : data[key] ? "是" : "否"])}
+              entries={flagEntries.map(([key, label]) => [t(label), data[key] == null ? null : data[key] ? t("field.yes") : t("field.no")])}
             />
             <Typography.Title level={5} style={{ margin: "26px 0 0" }}>
-              评分依据
+              {t("diag.signals")}
             </Typography.Title>
             <div>
               {signals.map((signal, index) => (
                 <div key={index} style={{ padding: "14px 0", borderBottom: line, fontSize: 12, overflowWrap: "anywhere" }}>
                   <Typography.Text style={{ fontWeight: 500 }}>{signal.type}</Typography.Text>
                   <Typography.Text type="secondary" style={{ display: "block", marginTop: 4 }}>
-                    {(signal.matched ? "已命中" : "未命中") + " · 权重 " + (signal.weight ?? "未提供")}
+                    {(signal.matched ? t("signal.matched") : t("signal.unmatched")) +
+                      " · " +
+                      t("signal.weight", { weight: signal.weight ?? t("signal.weightMissing") })}
                   </Typography.Text>
                   <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0, lineHeight: 1.7 }}>
                     {signal.detail || "—"}
@@ -181,7 +188,7 @@ function Diagnostics({ node }: { node: NodeInfo }) {
               items={[
                 {
                   key: "raw",
-                  label: "完整检测响应",
+                  label: t("diag.raw"),
                   children: (
                     <pre style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 11, fontFamily: "ui-monospace, monospace" }}>
                       {JSON.stringify(data, null, 2)}
@@ -224,11 +231,12 @@ export default function ConnectionModal() {
 
   return (
     <Modal
-      title="节点详情"
+      title={t("detail.title")}
       open={Boolean(node)}
       onCancel={() => useStore.getState().closeDetail()}
       footer={null}
-      width={560}
+      width={720}
+      centered
       maskClosable={false}
       keyboard={!state.busy}
       destroyOnHidden
@@ -240,9 +248,7 @@ export default function ConnectionModal() {
               {nodeName(state, node)}
             </Typography.Title>
             <Space wrap size={10} style={{ marginTop: 10 }}>
-              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                {node.protocol.toUpperCase()}
-              </Typography.Text>
+              <ProtocolTag label={node.protocol.toUpperCase()} />
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {sourceName(state, node.subscription_id)}
               </Typography.Text>
@@ -254,21 +260,18 @@ export default function ConnectionModal() {
             items={[
               {
                 key: "connection",
-                label: "连接配置",
+                label: t("detail.tabConnection"),
                 children: (
                   <div>
-                    <Field label="SOCKS5 用户名">
+                    <LabeledField label={t("detail.username")} style={{ marginTop: 12 }}>
                       <Space.Compact block>
                         <Input ref={usernameRef as never} value={node.username} readOnly spellCheck={false} style={{ fontFamily: "ui-monospace, monospace", fontSize: 12 }} />
-                        <Button
-                          type="text"
-                          onClick={() => void copyText(node.username, "用户名", setHintState, usernameRef.current?.nativeElement)}
-                        >
-                          复制
+                        <Button type="text" onClick={() => void copyText(node.username, t("label.username"), setHintState, usernameRef.current?.nativeElement)}>
+                          {t("detail.copy")}
                         </Button>
                       </Space.Compact>
-                    </Field>
-                    <Field label="代理地址">
+                    </LabeledField>
+                    <LabeledField label={t("detail.address")} style={{ marginTop: 12 }}>
                       <Input
                         value={state.socksAddress}
                         status={previewError ? "error" : undefined}
@@ -277,23 +280,23 @@ export default function ConnectionModal() {
                         spellCheck={false}
                         onChange={(event) => useStore.getState().setSocksAddress(event.target.value)}
                       />
-                    </Field>
-                    <Field label="代理密码">
+                    </LabeledField>
+                    <LabeledField label={t("detail.password")} style={{ marginTop: 12 }}>
                       <Input
                         value={state.socksPassword}
                         autoComplete="off"
                         spellCheck={false}
                         onChange={(event) => useStore.getState().setSocksPassword(event.target.value)}
                       />
-                    </Field>
+                    </LabeledField>
                     <Flex justify="space-between" align="center" gap={8} style={{ margin: "20px 0 10px" }}>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {state.format === "link" ? "连接链接" : "测试命令"}
+                        {state.format === "link" ? t("detail.previewLink") : t("detail.previewCurl")}
                       </Typography.Text>
                       <Segmented
                         value={state.format}
                         options={[
-                          { label: "链接", value: "link" },
+                          { label: t("detail.formatLink"), value: "link" },
                           { label: "curl", value: "curl" },
                         ]}
                         onChange={(value) => useStore.getState().setFormat(value as "link" | "curl")}
@@ -327,30 +330,19 @@ export default function ConnectionModal() {
                       style={{ marginTop: 16 }}
                       disabled={!preview}
                       onClick={() =>
-                        void copyText(preview, state.format === "link" ? "SOCKS5 链接" : "curl 命令", setHintState, previewRef.current?.nativeElement)
+                        void copyText(preview, state.format === "link" ? t("label.socksLink") : t("label.curlCommand"), setHintState, previewRef.current?.nativeElement)
                       }
                     >
-                      {state.format === "link" ? "复制 SOCKS5 链接" : "复制 curl 命令"}
+                      {state.format === "link" ? t("detail.copyLink") : t("detail.copyCurl")}
                     </Button>
                   </div>
                 ),
               },
-              { key: "diagnostics", label: "检测详情", children: <Diagnostics node={node} /> },
+              { key: "diagnostics", label: t("detail.tabDiagnostics"), children: <Diagnostics node={node} /> },
             ]}
           />
         </>
       )}
     </Modal>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div style={{ marginTop: 12 }}>
-      <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginBottom: 8 }}>
-        {label}
-      </Typography.Text>
-      {children}
-    </div>
   );
 }

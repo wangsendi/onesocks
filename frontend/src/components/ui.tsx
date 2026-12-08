@@ -1,0 +1,188 @@
+import { Flex, Tooltip, Typography, theme } from "antd";
+import type { FlexProps } from "antd";
+import type { CSSProperties, ReactNode } from "react";
+import { intlLocale, t } from "../i18n";
+import type { SubscriptionInfo } from "../types";
+import { dateTime, formatBytes } from "../utils";
+
+// Shared building blocks for the two pages. Everything is plain antd plus
+// theme tokens so light and dark follow ConfigProvider automatically.
+
+// Both tables scroll their body inside the viewport; the budgets below account
+// for the fixed header, page padding, one toolbar row and the pinned pagination
+// (nodes additionally carries the probe strip, hence the larger offset).
+export const NODES_TABLE_SCROLL_Y = "calc(100vh - 340px)";
+export const SUBSCRIPTIONS_TABLE_SCROLL_Y = "calc(100vh - 288px)";
+
+// Horizontal scroll budget: the sum of the fixed column widths. Tables render
+// at the container width when it fits and only grow (with a scrollbar) below
+// this point, so cells truncate with ellipsis instead of being squeezed.
+export const NODES_TABLE_SCROLL_X = 1100;
+export const SUBSCRIPTIONS_TABLE_SCROLL_X = 1210;
+
+export type MetricTone = "success" | "warning" | "danger" | "secondary";
+
+// Section wrapper: fills the viewport height under the fixed header and carries
+// the accessible name used by the skip link.
+export function PageShell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section aria-label={label} style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      {children}
+    </section>
+  );
+}
+
+// One toolbar row: inline controls on the left, optional right-aligned actions.
+export function Toolbar({ children, actions, ...rest }: { children?: ReactNode; actions?: ReactNode } & FlexProps) {
+  return (
+    <Flex wrap gap={10} align="center" {...rest}>
+      {children}
+      {actions && <Flex align="center" gap={8} style={{ marginInlineStart: "auto" }}>{actions}</Flex>}
+    </Flex>
+  );
+}
+
+// The functional strip under the toolbar: small action buttons plus inline
+// progress feedback while a batch runs.
+export function StatStrip({ children }: { children: ReactNode }) {
+  return (
+    <Flex wrap gap={12} align="center" style={{ margin: "12px 0 10px" }}>
+      {children}
+    </Flex>
+  );
+}
+
+// Colored verdict text for latency / score / status cells. `title` keeps error
+// details reachable on hover without wrapping the cell.
+export function MetricText({ tone, title, children }: { tone?: MetricTone; title?: string; children: ReactNode }) {
+  return (
+    <span title={title} style={{ whiteSpace: "nowrap" }}>
+      <Typography.Text type={tone}>{children}</Typography.Text>
+    </span>
+  );
+}
+
+// The soft protocol chip used next to node names.
+export function ProtocolTag({ label }: { label: string }) {
+  const { token } = theme.useToken();
+  return (
+    <span
+      style={{
+        padding: "1px 6px",
+        borderRadius: token.borderRadiusSM,
+        background: token.colorFillQuaternary,
+        color: token.colorTextSecondary,
+        fontSize: 11,
+        lineHeight: 1.6,
+        flexShrink: 0,
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
+// Bordered card surface for list tables; the table inside scrolls internally
+// while the card itself clips the rounded corners.
+export function ListCard({ children }: { children: ReactNode }) {
+  const { token } = theme.useToken();
+  return (
+    <div
+      style={{
+        border: "1px solid " + token.colorBorderSecondary,
+        borderRadius: token.borderRadiusLG,
+        background: token.colorBgContainer,
+        overflow: "hidden",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+// A small secondary label above a control, shared by the filter popover and the
+// detail modal fields.
+export function LabeledField({ label, children, style }: { label: ReactNode; children: ReactNode; style?: CSSProperties }) {
+  return (
+    <div style={{ minWidth: 0, ...style }}>
+      <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginBottom: 6 }}>
+        {label}
+      </Typography.Text>
+      {children}
+    </div>
+  );
+}
+
+// One-line truncating cell: everything renders on a single line and the hover
+// tooltip carries the full detail.
+function TruncateCell({ title, children }: { title?: ReactNode; children: ReactNode }) {
+  return (
+    <Tooltip title={title} placement="topLeft">
+      <span style={{ display: "block", minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
+
+// Locale-aware full date (with year) used by the expiry display.
+export function fullDateTime(value: Date): string {
+  return value.toLocaleString(intlLocale(), { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+// Traffic + expiry for a subscription, condensed to one line: usage first,
+// quota and expiry next, provider detail (uploads, downloads, update time) in
+// the tooltip. Expired quotas keep their danger styling.
+export function SubscriptionTrafficCell({ subscription }: { subscription: SubscriptionInfo }) {
+  const traffic = subscription.traffic;
+  if (!traffic) {
+    return <MetricText tone="secondary">{t("traffic.none")}</MetricText>;
+  }
+  const used =
+    traffic.upload_bytes != null && traffic.download_bytes != null ? traffic.upload_bytes + traffic.download_bytes : null;
+  const total = traffic.total_bytes != null && traffic.total_bytes > 0 ? traffic.total_bytes : null;
+  const remaining = used != null && total != null ? Math.max(0, total - used) : null;
+  const expiry = traffic.expires_at ? new Date(traffic.expires_at) : null;
+  const expired = !!expiry && expiry <= new Date();
+  const expiryText = expiry
+    ? (expired ? t("traffic.expired", { time: fullDateTime(expiry) }) : t("traffic.expires", { time: fullDateTime(expiry) }))
+    : t("traffic.expiryMissing");
+  const usage =
+    remaining != null
+      ? t("traffic.remaining", { size: formatBytes(remaining) })
+      : used != null
+        ? t("traffic.used", { size: formatBytes(used) })
+        : t("traffic.usageMissing");
+  const quota = total != null ? t("traffic.total", { size: formatBytes(total) }) : t("traffic.totalMissing");
+  const detail = [
+    t("traffic.statsUpdated", { time: dateTime(subscription.last_success_at) }),
+    traffic.upload_bytes != null ? t("traffic.upload", { size: formatBytes(traffic.upload_bytes) }) : t("traffic.uploadMissing"),
+    traffic.download_bytes != null ? t("traffic.download", { size: formatBytes(traffic.download_bytes) }) : t("traffic.downloadMissing"),
+    used != null && remaining != null ? t("traffic.used", { size: formatBytes(used) }) : "",
+    quota,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return (
+    <TruncateCell title={detail}>
+      <Typography.Text strong>{usage}</Typography.Text>
+      <Typography.Text type={expired ? "danger" : "secondary"}>{" · " + expiryText}</Typography.Text>
+      <Typography.Text type="secondary">{" · " + quota}</Typography.Text>
+    </TruncateCell>
+  );
+}
+
+// Sync state for a subscription, condensed to one line: the verdict first, the
+// last success time next, and errors reachable through the tooltip.
+export function SubscriptionSyncCell({ subscription }: { subscription: SubscriptionInfo }) {
+  const status = subscription.last_error ? t("sync.failed") : subscription.last_success_at ? t("sync.ok") : t("sync.pending");
+  const tone = subscription.last_error ? "warning" : "success";
+  const lastSuccess = t("sync.lastSuccess", { time: dateTime(subscription.last_success_at) });
+  const detail = [lastSuccess, subscription.last_error].filter(Boolean).join("\n");
+  return (
+    <TruncateCell title={subscription.last_error ? detail : undefined}>
+      <Typography.Text type={tone}>{status}</Typography.Text>
+      {subscription.last_success_at && <Typography.Text type="secondary">{" · " + lastSuccess}</Typography.Text>}
+    </TruncateCell>
+  );
+}
