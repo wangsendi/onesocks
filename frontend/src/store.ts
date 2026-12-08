@@ -468,14 +468,16 @@ export const useStore = create<StoreState>((set, get) => ({
     get().notify("");
     try {
       const result = await api<MutationResult>(path, init);
-      if (session !== get().session || !result) return;
+      // A 204 response resolves as null (DELETE); it is still a success —
+      // only a session change aborts the close-and-reload flow.
+      if (session !== get().session) return;
       if (dialog) get().closeDialog(dialog);
-      const warnings = result.warnings || [];
-      const message = typeof success === "function" ? success(result) : success;
+      const warnings = result?.warnings || [];
+      const message = typeof success === "function" ? success(result as MutationResult) : success;
       get().notify(message + (warnings.length ? "\n" + warnings.join("\n") : ""), false, warnings.length > 0);
       try {
         await get().loadData();
-        if (init.method === "POST" && path === "/api/subscriptions" && get().page === "nodes") {
+        if (result && init.method === "POST" && path === "/api/subscriptions" && get().page === "nodes") {
           get().setFilter("subscription", result.subscription.id);
         }
       } catch (error) {
