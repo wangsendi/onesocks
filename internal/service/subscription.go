@@ -15,6 +15,7 @@ import (
 	"onesocks/internal/domain"
 	"onesocks/internal/parser"
 	"onesocks/internal/store"
+	"onesocks/internal/warp"
 )
 
 func (m *Manager) prepare(sub store.Subscription) (store.Subscription, error) {
@@ -156,6 +157,13 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 }
 
 func (m *Manager) fetch(ctx context.Context, sub *store.Subscription) ([]string, error) {
+	// Registered WARP pools hold machine-generated identities; refreshing
+	// keeps their nodes and points at the register endpoint instead.
+	if strings.HasPrefix(sub.URL, warp.PoolURL) {
+		now := time.Now().UTC()
+		sub.LastAttemptAt, sub.LastSuccessAt, sub.LastError = &now, &now, ""
+		return []string{"registered WARP identities ignore refreshes; extend the pool through the register endpoint"}, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, m.options.FetchTimeout)
 	defer cancel()
 	stop := context.AfterFunc(m.ctx, cancel)

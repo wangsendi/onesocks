@@ -28,6 +28,8 @@ OneSocks 使用 Go 编写，内嵌 Web 管理界面和 sing-box 协议引擎，�
 
 WireGuard 节点按 sing-box endpoint 导入，用于 Cloudflare WARP：直接把 wgcf 生成的 `[Interface]` / `[Peer]` 配置文件作为订阅导入，节点名为 `warp`。WARP 的 reserved 字节通过 `[Interface]` 段的扩展键 `Reserved = 1,2,3` 或注释行 `# client_id: <base64>` 提供，缺失时导入成功但给出警告（WARP 服务端通常会拒绝无 reserved 的握手）。旧版 sing-box wireguard outbound 格式（`server` / `peer_public_key` / `local_address`）会自动转换为 endpoint 格式。构建需要 `with_gvisor` 标签（发布构建已包含）。
 
+也可以不准备配置文件，直接在管理界面点击「注册 WARP」，通过 Cloudflare 公开设备注册接口批量创建身份并自动并入「WARP」订阅（每次最多 50 个；再次注册会扩展现有池并保持节点编号稳定）。注册产生的订阅使用 `warp://pool` 地址，刷新不会重新拉取，池子只由注册端点管理。
+
 Clash 导入覆盖上述协议，支持 TCP / WebSocket / gRPC、TLS / Reality、WebSocket early data 和 HTTP upgrade，以及 Shadowsocks 的 `obfs` / `v2ray-plugin` 插件。不支持的协议或选项会跳过并返回提示；没有有效节点时导入失败，刷新失败会保留之前的节点。不导入策略组、规则、DNS 设置、链式出站，也不递归拉取 `proxy-providers`。若配置只有 provider 引用，请直接添加 provider 的订阅 URL。
 
 Surge 导入 `[Proxy]` 段或独立节点列表，支持带引号的参数和注释，覆盖 Shadowsocks、VMess、VLESS、Trojan、Hysteria2 和 AnyTLS；其他配置段及 `#!include` 文件不导入。V2Ray / Xray 支持完整 JSON 配置、单个出站及多配置数组中的 Shadowsocks、VMess、VLESS、Trojan 节点，也兼容 V2RayN、V2RayNG 使用的 URI 订阅。不支持的传输或协议选项会返回提示。

@@ -26,6 +26,9 @@ type Options struct {
 	OutboundInterface string
 	Factory           engine.Factory
 	Version           string
+	// WARPAPIURL overrides the Cloudflare enrollment endpoint; empty uses the
+	// public default (tests point it at a stub server).
+	WARPAPIURL string
 }
 
 type Manager struct {

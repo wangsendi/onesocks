@@ -112,7 +112,7 @@ function updateBusy() {
   $("reload-button").textContent = state.loading ? "加载中…" : "刷新列表";
   $("add-button").disabled = state.busy;
   for (const id of ["nodes-content", "subscriptions-content"]) $(id).setAttribute("aria-busy", String(state.loading));
-  document.querySelectorAll("[data-mutation], #subscription-form button, #subscription-form input, #subscription-form textarea, #delete-form button").forEach((element) => { element.disabled = state.busy; });
+  document.querySelectorAll("[data-mutation], #subscription-form button, #subscription-form input, #subscription-form textarea, #delete-form button, #warp-form button, #warp-form input").forEach((element) => { element.disabled = state.busy; });
 }
 
 async function loadData() {
@@ -981,6 +981,19 @@ document.addEventListener("keydown", (event) => {
   }
 });
 for (const id of ["add-button", "empty-add-button", "subscriptions-empty-add"]) $(id).addEventListener("click", () => openSubscription());
+$("warp-button").addEventListener("click", () => {
+  if (state.busy) return;
+  formError("warp-error", "");
+  $("warp-dialog").showModal();
+  $("warp-count").focus();
+});
+$("warp-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const count = Math.trunc(Number($("warp-count").value)) || 0;
+  formError("warp-error", "");
+  mutate("/api/warp/register", { method: "POST", body: JSON.stringify({ count }) },
+    (result) => `已注册并导入，WARP 订阅现共 ${result.subscription.node_count} 个节点。`, $("warp-submit"), "warp-dialog", "warp-error");
+});
 for (const id of ["socks-address", "socks-password"]) $(id).addEventListener("input", renderConnection);
 for (const format of ["link", "curl"]) $(format + "-tab").addEventListener("click", () => { state.format = format; renderConnection(); });
 $("connection-copy").addEventListener("click", () => copyInput($("connection-preview"), state.format === "link" ? "SOCKS5 链接" : "curl 命令"));
@@ -1002,5 +1015,5 @@ $("logout-button").addEventListener("click", () => showLogin());
 $("boot-retry").addEventListener("click", start);
 $("notice-dismiss").addEventListener("click", () => notify(""));
 document.querySelectorAll(".close-dialog").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
-for (const id of ["subscription-dialog", "delete-dialog"]) $(id).addEventListener("cancel", (event) => { if (state.busy) event.preventDefault(); });
+for (const id of ["subscription-dialog", "delete-dialog", "warp-dialog"]) $(id).addEventListener("cancel", (event) => { if (state.busy) event.preventDefault(); });
 start();

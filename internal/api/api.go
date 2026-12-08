@@ -22,6 +22,7 @@ type Service interface {
 	Refresh(context.Context, string) (domain.MutationResult, error)
 	Delete(context.Context, string) error
 	Probe(context.Context, string, string) (domain.NodeInfo, error)
+	RegisterWARP(context.Context, int) (domain.MutationResult, error)
 	Status() domain.Status
 }
 
@@ -70,6 +71,7 @@ func New(service Service, cfg config.Config) http.Handler {
 	router.DELETE("/api/subscribe/:id", h.delete)
 	router.POST("/api/subscriptions/:id/refresh", h.refresh)
 	router.POST("/api/nodes/probe", h.probeBatch)
+	router.POST("/api/warp/register", h.registerWARP)
 	router.POST("/api/nodes/:id/latency", h.probe("latency"))
 	router.POST("/api/nodes/:id/ip-check", h.probe("ip-check"))
 	return router
@@ -102,6 +104,17 @@ func (h *handler) create(c *gin.Context) {
 		c.Header("Location", "/api/subscriptions/"+result.Subscription.ID)
 	}
 	respond(c, http.StatusCreated, result, err)
+}
+
+func (h *handler) registerWARP(c *gin.Context) {
+	var input struct {
+		Count int `json:"count"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	result, err := h.service.RegisterWARP(c.Request.Context(), input.Count)
+	respond(c, http.StatusOK, result, err)
 }
 
 func (h *handler) update(c *gin.Context) {
