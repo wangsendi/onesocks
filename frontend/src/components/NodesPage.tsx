@@ -1,5 +1,5 @@
 import { DownOutlined, SearchOutlined } from "@ant-design/icons";
-import { Button, Dropdown, Empty, Flex, Input, InputNumber, Select, Space, Table, Tooltip, Typography } from "antd";
+import { Badge, Button, Dropdown, Empty, Flex, Input, InputNumber, Popover, Select, Space, Table, Tooltip, Typography } from "antd";
 import type { TableProps } from "antd";
 import { theme } from "antd";
 import { countryOptions, exportNodes, extraFilterKeys, filterOptions, filteredNodes, sortOptions } from "../nodes";
@@ -46,10 +46,9 @@ export default function NodesPage() {
   const pages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
   const current = Math.min(state.nodePage, pages);
   const missing = filtered.filter((node) => probeState(node.ip_check) !== "success").length;
-  const activeFilters = extraFilterKeys.filter((key) => filters[key] !== "").length;
+  const advanced = extraFilterKeys.filter((key) => filters[key] !== "").length;
   const anyFilter = Object.values(filters).some((value) => value !== "");
   const probeLocked = Boolean(state.batch) || Object.keys(state.probes).length > 0;
-  const line = "1px solid " + token.colorBorderSecondary;
 
   const columns: TableProps<NodeInfo>["columns"] = [
     {
@@ -107,7 +106,7 @@ export default function NodesPage() {
   ];
 
   return (
-    <section aria-label="节点池">
+    <section aria-label="节点池" style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
       <Flex wrap gap={10} align="center">
         <Input
           allowClear
@@ -116,17 +115,65 @@ export default function NodesPage() {
           aria-label="搜索节点、IP 或地区"
           value={filters.search}
           onChange={(event) => useStore.getState().setFilter("search", event.target.value)}
-          style={{ flex: "1 0 200px", minWidth: 200 }}
+          style={{ flex: "1 0 220px", minWidth: 220 }}
         />
         <Select
-          style={{ width: 160 }}
+          style={{ width: 150 }}
           aria-label="按订阅筛选"
           value={filters.subscription}
           options={filterOptions(state.subscriptions.map((sub) => [sub.id, sub.name]), filters.subscription, "全部订阅")}
           onChange={(value) => useStore.getState().setFilter("subscription", value)}
         />
-        <Button aria-expanded={state.filtersOpen} onClick={() => useStore.getState().toggleFilters()}>
-          筛选{activeFilters ? ` · ${activeFilters}` : ""}
+        <Select
+          style={{ width: 130 }}
+          aria-label="协议"
+          value={filters.protocol}
+          options={filterOptions([...new Set(state.nodes.map((node) => node.protocol))].sort().map((p) => [p, p] as [string, string]), filters.protocol, "全部协议")}
+          onChange={(value) => useStore.getState().setFilter("protocol", value)}
+        />
+        <Select
+          style={{ width: 150 }}
+          aria-label="国家/地区"
+          value={filters.country}
+          options={countryOptions(state, filters.country)}
+          onChange={(value) => useStore.getState().setFilter("country", value)}
+        />
+        <Popover
+          trigger={["click"]}
+          open={state.filtersOpen}
+          onOpenChange={(open) => useStore.getState().toggleFilters(open)}
+          title="更多筛选"
+          content={
+            <Flex wrap gap={12} style={{ width: 320 }}>
+              <FilterField label="延迟检测">
+                <Select style={{ width: "100%" }} aria-label="延迟检测" value={filters.latencyStatus} options={probeStatusOptions} onChange={(value) => useStore.getState().setFilter("latencyStatus", value)} />
+              </FilterField>
+              <FilterField label="IP 检测">
+                <Select style={{ width: "100%" }} aria-label="IP 检测" value={filters.ipStatus} options={probeStatusOptions} onChange={(value) => useStore.getState().setFilter("ipStatus", value)} />
+              </FilterField>
+              <FilterField label="延迟上限（ms）">
+                <InputNumber style={{ width: "100%" }} min={0} step={1} placeholder="不限" aria-label="延迟上限（ms）" value={filters.latencyMax === "" ? null : Number(filters.latencyMax)} onChange={(value) => useStore.getState().setFilter("latencyMax", value == null ? "" : String(value))} />
+              </FilterField>
+              <FilterField label="评分上限">
+                <InputNumber style={{ width: "100%" }} min={0} max={1} step={0.01} placeholder="不限" aria-label="评分上限" value={filters.scoreMax === "" ? null : Number(filters.scoreMax)} onChange={(value) => useStore.getState().setFilter("scoreMax", value == null ? "" : String(value))} />
+              </FilterField>
+            </Flex>
+          }
+        >
+          <Button aria-expanded={state.filtersOpen}>
+            更多筛选
+            {advanced > 0 && <Badge count={advanced} color={token.colorPrimary} style={{ marginInlineStart: 8 }} />}
+          </Button>
+        </Popover>
+        <Select
+          style={{ width: 140 }}
+          aria-label="节点排序"
+          value={filters.sort}
+          options={sortOptions}
+          onChange={(value) => useStore.getState().setFilter("sort", value)}
+        />
+        <Button type="text" disabled={!anyFilter} onClick={() => useStore.getState().resetFilters()}>
+          重置
         </Button>
         <Dropdown
           trigger={["click"]}
@@ -147,113 +194,34 @@ export default function NodesPage() {
         </Dropdown>
       </Flex>
 
-      {state.filtersOpen && (
-        <Flex wrap gap={12} style={{ marginTop: 16, paddingBlock: 16, borderTop: line, borderBottom: line }}>
-          <FilterField label="协议">
-            <Select
-              style={{ width: "100%" }}
-              aria-label="协议"
-              value={filters.protocol}
-              options={filterOptions([...new Set(state.nodes.map((node) => node.protocol))].sort().map((p) => [p, p] as [string, string]), filters.protocol, "全部协议")}
-              onChange={(value) => useStore.getState().setFilter("protocol", value)}
-            />
-          </FilterField>
-          <FilterField label="国家/地区">
-            <Select
-              style={{ width: "100%" }}
-              aria-label="国家/地区"
-              value={filters.country}
-              options={countryOptions(state, filters.country)}
-              onChange={(value) => useStore.getState().setFilter("country", value)}
-            />
-          </FilterField>
-          <FilterField label="延迟检测">
-            <Select
-              style={{ width: "100%" }}
-              aria-label="延迟检测"
-              value={filters.latencyStatus}
-              options={probeStatusOptions}
-              onChange={(value) => useStore.getState().setFilter("latencyStatus", value)}
-            />
-          </FilterField>
-          <FilterField label="IP 检测">
-            <Select
-              style={{ width: "100%" }}
-              aria-label="IP 检测"
-              value={filters.ipStatus}
-              options={probeStatusOptions}
-              onChange={(value) => useStore.getState().setFilter("ipStatus", value)}
-            />
-          </FilterField>
-          <FilterField label="延迟上限（ms）">
-            <InputNumber
-              style={{ width: "100%" }}
-              min={0}
-              step={1}
-              placeholder="不限"
-              aria-label="延迟上限（ms）"
-              value={filters.latencyMax === "" ? null : Number(filters.latencyMax)}
-              onChange={(value) => useStore.getState().setFilter("latencyMax", value == null ? "" : String(value))}
-            />
-          </FilterField>
-          <FilterField label="评分上限">
-            <InputNumber
-              style={{ width: "100%" }}
-              min={0}
-              max={1}
-              step={0.01}
-              placeholder="不限"
-              aria-label="评分上限"
-              value={filters.scoreMax === "" ? null : Number(filters.scoreMax)}
-              onChange={(value) => useStore.getState().setFilter("scoreMax", value == null ? "" : String(value))}
-            />
-          </FilterField>
-        </Flex>
-      )}
-
-      <Flex wrap justify="space-between" align="center" gap={12} style={{ marginTop: 16 }}>
-        <Space wrap size={8}>
-          <Button disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("latency")}>
-            {state.batch?.kind === "latency" && !state.batch.incompleteOnly ? "检测中…" : "批量延迟探测"}
-          </Button>
-          <Button disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("ip-check")}>
-            {state.batch?.kind === "ip-check" && !state.batch.incompleteOnly ? "检测中…" : "批量 IP 检测"}
-          </Button>
-          <Tooltip title="只检测当前筛选范围内未检测或上次失败的节点，包含其他分页">
-            <Button disabled={probeLocked || missing === 0} onClick={() => void probeFiltered("ip-check", true)}>
-              {state.batch?.incompleteOnly ? "补测中…" : `补测 IP（${missing}）`}
-            </Button>
-          </Tooltip>
-          {state.batch && (
-            <Button type="text" onClick={() => useStore.getState().stopProbes()}>
-              停止检测
-            </Button>
-          )}
-        </Space>
-        <Space size={8}>
-          <Button type="text" disabled={!anyFilter} onClick={() => useStore.getState().resetFilters()}>
-            重置
-          </Button>
-          <Select
-            style={{ width: 150 }}
-            aria-label="节点排序"
-            value={filters.sort}
-            options={sortOptions}
-            onChange={(value) => useStore.getState().setFilter("sort", value)}
-          />
-        </Space>
-      </Flex>
-
-      <Flex wrap gap={16} align="center" style={{ margin: "14px 0 10px" }}>
+      <Flex wrap gap={12} align="center" style={{ margin: "12px 0 10px" }}>
         <Typography.Text strong>
           {filtered.length === state.nodes.length
             ? `共 ${filtered.length} 个节点`
             : `${filtered.length} / ${state.nodes.length} 个节点`}
         </Typography.Text>
+        <Space wrap size={8}>
+          <Button size="small" disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("latency")}>
+            {state.batch?.kind === "latency" && !state.batch.incompleteOnly ? "检测中…" : "批量延迟探测"}
+          </Button>
+          <Button size="small" disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("ip-check")}>
+            {state.batch?.kind === "ip-check" && !state.batch.incompleteOnly ? "检测中…" : "批量 IP 检测"}
+          </Button>
+          <Tooltip title="只检测当前筛选范围内未检测或上次失败的节点，包含其他分页">
+            <Button size="small" disabled={probeLocked || missing === 0} onClick={() => void probeFiltered("ip-check", true)}>
+              {state.batch?.incompleteOnly ? "补测中…" : `补测 IP（${missing}）`}
+            </Button>
+          </Tooltip>
+          {state.batch && (
+            <Button size="small" type="text" onClick={() => useStore.getState().stopProbes()}>
+              停止检测
+            </Button>
+          )}
+        </Space>
         {state.probeProgress && (
-          <Typography.Text type="success">{state.probeProgress}</Typography.Text>
+          <Typography.Text type="success" style={{ fontSize: 12 }}>{state.probeProgress}</Typography.Text>
         )}
-        <Typography.Text type="secondary" style={{ marginInlineStart: "auto" }}>
+        <Typography.Text type="secondary" style={{ marginInlineStart: "auto", fontSize: 12 }}>
           {state.lastSync}
         </Typography.Text>
       </Flex>
@@ -261,6 +229,7 @@ export default function NodesPage() {
       <Table<NodeInfo>
         size="middle"
         rowKey="id"
+        scroll={{ y: "calc(100vh - 340px)" }}
         columns={columns}
         dataSource={filtered}
         loading={state.loading}

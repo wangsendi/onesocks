@@ -93,7 +93,7 @@ export default function Shell() {
           </Flex>
         </Flex>
       </Layout.Header>
-      <Layout.Content id="main-content" style={{ maxWidth: 1280, width: "100%", marginInline: "auto", padding: "24px 24px 48px", outline: "none" }}>
+      <Layout.Content id="main-content" style={{ maxWidth: 1280, width: "100%", marginInline: "auto", height: "calc(100vh - 56px)", overflow: "hidden", padding: "20px 24px 16px", outline: "none" }}>
         {page === "nodes" ? <NodesPage /> : <SubscriptionsPage />}
       </Layout.Content>
     </Layout>
