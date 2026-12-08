@@ -2,8 +2,8 @@ package singbox
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crypto/ecdh"
+	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"

@@ -104,92 +104,42 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 	rawOutbounds := make([]json.RawMessage, 0, len(nodes))
 	var rawEndpoints []json.RawMessage
 	halfClose := make(map[string]bool, len(nodes))
-	// WireGuard devices sharing one instance cannot repeat a local address;
-	// every WARP registration receives the same 172.16.0.2, so collisions are
-	// resolved with sequential slots in that subnet.
-	seenLocal := map[string]bool{}
-	nextSlot := 3
+	addresses := newLocalAddressSet()
 	for _, node := range nodes {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(node.Outbound, &fields); err != nil {
+		var obj map[string]any
+		if err := json.Unmarshal(node.Outbound, &obj); err != nil {
 			return nil, fmt.Errorf("invalid outbound JSON")
 		}
-		var protocol string
-		_ = json.Unmarshal(fields["type"], &protocol)
-		transport := fields["transport"]
+		protocol, _ := obj["type"].(string)
 		// These protocols wrap a single underlying TCP/TLS connection when no
 		// transport or multiplexing is used. Never unwrap shared transports.
-		var plugin string
-		_ = json.Unmarshal(fields["plugin"], &plugin)
+		_, hasTransport := obj["transport"]
 		rawTCP := protocol == "shadowsocks" || protocol == "vless" || protocol == "trojan" || protocol == "vmess"
-		halfClose[node.ID] = rawTCP && plugin == "" && (len(transport) == 0 || string(transport) == "null")
-		tag, _ := json.Marshal(node.ID)
-		fields["tag"] = tag
+		halfClose[node.ID] = rawTCP && obj["plugin"] == nil && (!hasTransport || obj["transport"] == nil)
+		obj["tag"] = node.ID
 		if opts.NodeIPPreference == "ipv4" || opts.NodeIPPreference == "ipv6" {
-			value, _ := json.Marshal(domainResolver)
-			fields["domain_resolver"] = value
-			delete(fields, "domain_strategy")
+			obj["domain_resolver"] = domainResolver
+			delete(obj, "domain_strategy")
 		}
 		if opts.OutboundInterface != "" {
-			value, _ := json.Marshal(opts.OutboundInterface)
-			fields["bind_interface"] = value
+			obj["bind_interface"] = opts.OutboundInterface
 		}
 		if protocol == "wireguard" {
-			var endpoint map[string]any
-			if err := json.Unmarshal(node.Outbound, &endpoint); err != nil {
-				return nil, fmt.Errorf("invalid outbound JSON")
-			}
-			endpoint["tag"] = node.ID
-			if opts.NodeIPPreference == "ipv4" || opts.NodeIPPreference == "ipv6" {
-				value, _ := json.Marshal(domainResolver)
-				endpoint["domain_resolver"] = value
-				delete(endpoint, "domain_strategy")
-			}
-			if opts.OutboundInterface != "" {
-				value, _ := json.Marshal(opts.OutboundInterface)
-				endpoint["bind_interface"] = value
-			}
-			addresses, _ := endpoint["address"].([]any)
-			unique := make([]any, 0, len(addresses))
-			for _, entry := range addresses {
-				text, _ := entry.(string)
-				ip, _, err := net.ParseCIDR(text)
-				if err != nil {
-					unique = append(unique, text)
-					continue
-				}
-				family, key := "6", "6/"+ip.String()
-				if ip.To4() != nil {
-					family, key = "4", "4/"+ip.String()
-				}
-				if !seenLocal[key] {
-					seenLocal[key] = true
-					unique = append(unique, text)
-					continue
-				}
-				if family == "4" {
-					if nextSlot > 254 {
-						return nil, fmt.Errorf("wireguard endpoints exceed the colliding local address slots")
-					}
-					unique = append(unique, fmt.Sprintf("172.16.%d.2/32", nextSlot))
-					nextSlot++
-				}
-				// Duplicate IPv6 local addresses are dropped; an IPv4-only
-				// tunnel still carries IPv4 destinations through the peer NAT.
-			}
-			endpoint["address"] = unique
-			b, err := json.Marshal(endpoint)
-			if err != nil {
+			// sing-box 1.12 moved WireGuard to the endpoints array; peer and
+			// address fields keep their endpoint schema.
+			if err := addresses.dedupe(obj); err != nil {
 				return nil, err
 			}
-			rawEndpoints = append(rawEndpoints, b)
-			continue
 		}
-		b, err := json.Marshal(fields)
+		b, err := json.Marshal(obj)
 		if err != nil {
 			return nil, err
 		}
-		rawOutbounds = append(rawOutbounds, b)
+		if protocol == "wireguard" {
+			rawEndpoints = append(rawEndpoints, b)
+		} else {
+			rawOutbounds = append(rawOutbounds, b)
+		}
 	}
 	// Bootstrap DNS is explicit; final destinations remain domain addresses and
 	// are passed to the selected proxy protocol rather than resolved by OneSocks.
@@ -226,6 +176,58 @@ func NewWithOptions(ctx context.Context, nodes []engine.Node, opts Options) (eng
 		return nil, err
 	}
 	return &Engine{box: instance, halfClose: halfClose}, nil
+}
+
+// Local-address uniqueness lives in the engine because only it sees every
+// node across subscriptions. Each Cloudflare WARP registration receives the
+// same 172.16.0.2/32 tunnel address, and WireGuard devices sharing one
+// instance cannot repeat a local address, so colliding IPv4 addresses are
+// re-slotted into a private range while duplicate IPv6 addresses are dropped
+// (an IPv4-only tunnel still carries IPv4 destinations through the peer NAT).
+const (
+	localAddressSlotBase = 3   // first free slot after 172.16.0.2
+	localAddressSlotMax  = 254 // last usable host in 172.16.0.0/16 slots
+)
+
+type localAddressSet struct {
+	seen map[string]bool
+	next int
+}
+
+func newLocalAddressSet() *localAddressSet {
+	return &localAddressSet{seen: map[string]bool{}, next: localAddressSlotBase}
+}
+
+func (s *localAddressSet) dedupe(obj map[string]any) error {
+	addresses, _ := obj["address"].([]any)
+	unique := make([]any, 0, len(addresses))
+	for _, entry := range addresses {
+		text, _ := entry.(string)
+		ip, _, err := net.ParseCIDR(text)
+		if err != nil {
+			unique = append(unique, text)
+			continue
+		}
+		key := "6/" + ip.String()
+		isIPv4 := ip.To4() != nil
+		if isIPv4 {
+			key = "4/" + ip.String()
+		}
+		if !s.seen[key] {
+			s.seen[key] = true
+			unique = append(unique, text)
+			continue
+		}
+		if isIPv4 {
+			if s.next > localAddressSlotMax {
+				return fmt.Errorf("wireguard endpoints exceed the colliding local address slots")
+			}
+			unique = append(unique, fmt.Sprintf("172.16.%d.2/32", s.next))
+			s.next++
+		}
+	}
+	obj["address"] = unique
+	return nil
 }
 
 func (e *Engine) DialContext(ctx context.Context, nodeID, network, address string) (net.Conn, error) {

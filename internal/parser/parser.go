@@ -34,24 +34,24 @@ func Parse(data []byte) (domain.ParseResult, error) {
 	if json.Valid(data) && (data[0] == '{' || data[0] == '[') {
 		return parseJSON(data)
 	}
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	lines := splitLines(data)
 	first := true
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "//") {
+		if line == "" || isComment(line) {
 			continue
 		}
 		if first && !hasURIScheme(line) {
 			// WireGuard profiles are checked before the Surge detector, which
 			// claims every bracketed section header.
-			if strings.HasPrefix(line, "[Interface]") {
-				return parseWireGuardConf(data)
+			if line == "[Interface]" {
+				return parseWireGuardConf(lines)
 			}
 			if isSurge(line) {
 				return parseSurge(data)
 			}
 			if looksLikeProxyList(line) {
-				return parseProxyList(data)
+				return parseProxyList(lines)
 			}
 			return parseClash(data)
 		}
@@ -60,6 +60,15 @@ func Parse(data []byte) (domain.ParseResult, error) {
 		appendNode(&result, n, err, i)
 	}
 	return finish(result)
+}
+
+// splitLines normalizes CRLF and splits a document into lines.
+func splitLines(data []byte) []string {
+	return strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+}
+
+func isComment(line string) bool {
+	return strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "//")
 }
 
 func hasURIScheme(line string) bool {

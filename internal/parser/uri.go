@@ -114,6 +114,10 @@ func parseURI(raw string) (domain.NodeSpec, error) {
 	return makeNode(cmp.Or(u.Fragment, q.Get("remarks"), q.Get("name")), obj)
 }
 
+// proxyURIDefaultPorts lists the ports assumed when a plain proxy share link
+// omits one.
+var proxyURIDefaultPorts = map[string]int{"http": 80, "https": 443, "socks5": 1080, "socks": 1080}
+
 // proxyURI imports plain proxy share links: http(s)://user:pass@host:port and
 // socks5://user:pass@host:port. Unlike proxy-protocol URIs these carry no TLS
 // or transport extension beyond optional HTTPS settings.
@@ -121,10 +125,10 @@ func proxyURI(u *url.URL) (domain.NodeSpec, error) {
 	if u.Path != "" && u.Path != "/" {
 		return domain.NodeSpec{}, errors.New("unexpected URI path")
 	}
-	port := map[string]int{"http": 80, "https": 443, "socks5": 1080, "socks": 1080}[u.Scheme]
+	port := proxyURIDefaultPorts[u.Scheme]
 	if u.Port() != "" {
-		value, err := strconv.Atoi(u.Port())
-		if err != nil || value < 1 || value > 65535 {
+		value, ok := parsePort(u.Port())
+		if !ok {
 			return domain.NodeSpec{}, errors.New("invalid server port")
 		}
 		port = value
@@ -146,16 +150,9 @@ func proxyURI(u *url.URL) (domain.NodeSpec, error) {
 		}
 	}
 	if u.Scheme == "https" {
-		tls := map[string]any{"enabled": true}
-		if sni := cmp.Or(q.Get("sni"), q.Get("serverName")); sni != "" {
-			tls["server_name"] = sni
-		}
-		if insecure := cmp.Or(q.Get("allowInsecure"), q.Get("insecure")); insecure != "" {
-			enabled, err := strconv.ParseBool(insecure)
-			if err != nil {
-				return domain.NodeSpec{}, errors.New("invalid insecure TLS option")
-			}
-			tls["insecure"] = enabled
+		tls, err := uriTLS(q, "tls")
+		if err != nil {
+			return domain.NodeSpec{}, err
 		}
 		obj["tls"] = tls
 	}

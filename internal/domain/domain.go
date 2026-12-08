@@ -1,14 +1,12 @@
 package domain
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
 	"net"
-	"reflect"
 	"slices"
 	"time"
 )
@@ -23,26 +21,6 @@ type NodeSpec struct {
 func NodeID(subscriptionID, name string) string {
 	sum := md5.Sum([]byte(subscriptionID + "\x00" + name))
 	return "n_" + hex.EncodeToString(sum[:])
-}
-
-// EqualOutbound ignores JSON object key ordering and whitespace. UseNumber
-// avoids rounding large configuration integers while comparing decoded values.
-func EqualOutbound(a, b json.RawMessage) bool {
-	if bytes.Equal(a, b) {
-		return true
-	}
-	if !json.Valid(a) || !json.Valid(b) {
-		return false
-	}
-	var first, second any
-	left := json.NewDecoder(bytes.NewReader(a))
-	left.UseNumber()
-	right := json.NewDecoder(bytes.NewReader(b))
-	right.UseNumber()
-	if left.Decode(&first) != nil || right.Decode(&second) != nil {
-		return false
-	}
-	return reflect.DeepEqual(first, second)
 }
 
 // UniqueNodes keeps the last entry for each name and returns nodes by name.

@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -18,22 +19,23 @@ import (
 // warp-1, warp-2, … (a single section keeps the plain "warp" name). The
 // extension keys "Reserved" and "ClientId" in [Interface] carry the WARP
 // reserved bytes; plain WARP peers usually reject handshakes without them.
-func parseWireGuardConf(data []byte) (domain.ParseResult, error) {
-	blocks := splitWireGuardSections(data)
-	if len(blocks) <= 1 {
-		return parseWireGuardProfile(data)
+func parseWireGuardConf(lines []string) (domain.ParseResult, error) {
+	blocks := splitWireGuardSections(lines)
+	if len(blocks) == 0 {
+		return domain.ParseResult{}, errors.New("no [Interface] section found")
 	}
 	var result domain.ParseResult
 	for i, block := range blocks {
-		profile, err := parseWireGuardProfile(block)
+		name := "warp"
+		if len(blocks) > 1 {
+			name = fmt.Sprintf("warp-%d", i+1)
+		}
+		profile, err := parseWireGuardProfile(block, name)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("wireguard profile %d: %s", i+1, err))
 			continue
 		}
-		for _, node := range profile.Nodes {
-			node.Name = fmt.Sprintf("warp-%d", i+1)
-			result.Nodes = append(result.Nodes, node)
-		}
+		result.Nodes = append(result.Nodes, profile.Nodes...)
 		result.Warnings = append(result.Warnings, profile.Warnings...)
 	}
 	return finish(result)
@@ -41,18 +43,18 @@ func parseWireGuardConf(data []byte) (domain.ParseResult, error) {
 
 // splitWireGuardSections cuts a document into one chunk per [Interface]
 // section; preamble lines before the first section are dropped.
-func splitWireGuardSections(data []byte) [][]byte {
-	var blocks [][]byte
+func splitWireGuardSections(lines []string) [][]string {
+	var blocks [][]string
 	var current []string
 	started := false
 	flush := func() {
 		if started {
-			blocks = append(blocks, []byte(strings.Join(current, "\n")))
+			blocks = append(blocks, current)
 		}
 		current = nil
 	}
-	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
-		if strings.TrimSpace(line) == "[Interface]" {
+	for _, line := range lines {
+		if strings.EqualFold(strings.TrimSpace(line), "[Interface]") {
 			flush()
 			started = true
 		}
@@ -64,31 +66,21 @@ func splitWireGuardSections(data []byte) [][]byte {
 	return blocks
 }
 
-func parseWireGuardProfile(data []byte) (domain.ParseResult, error) {
+func parseWireGuardProfile(lines []string, name string) (domain.ParseResult, error) {
 	var result domain.ParseResult
 	var section string
 	obj := map[string]any{"type": "wireguard"}
 	peer := map[string]any{}
-	peers := 0
 	reserved := []any(nil)
-	for i, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+	for i, line := range lines {
 		line = strings.TrimSpace(line)
 		// Full-line comments only: the ClientId extension is carried in a
 		// comment, and WireGuard values never contain a leading # or ;.
-		if strings.HasPrefix(line, ";") {
-			continue
-		}
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, ";") {
 			continue
 		}
 		if strings.HasPrefix(line, "#") {
-			if comment := strings.TrimSpace(strings.TrimPrefix(line, "#")); strings.HasPrefix(strings.ToLower(comment), "client_id:") {
-				if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(comment[len("client_id:"):])) ; err == nil && len(decoded) >= 3 {
-					reserved = rawReserved(decoded[len(decoded)-3:])
-				} else {
-					result.Warnings = append(result.Warnings, wireguardWarning(i, "invalid ClientId base64"))
-				}
-			}
+			reserved = appendWireGuardClientID(reserved, line, i, &result)
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
@@ -133,12 +125,12 @@ func parseWireGuardProfile(data []byte) (domain.ParseResult, error) {
 					result.Warnings = append(result.Warnings, wireguardWarning(i, "invalid peer endpoint"))
 					continue
 				}
-				port, err := strconv.Atoi(portText)
-				if err != nil || port < 1 || port > 65535 {
+				port, ok := parsePort(portText)
+				if !ok {
 					result.Warnings = append(result.Warnings, wireguardWarning(i, "invalid server port"))
 					continue
 				}
-				peer["address"], peer["port"] = strings.Trim(host, "[]"), port
+				peer["address"], peer["port"] = host, port
 			}
 		}
 	}
@@ -151,13 +143,12 @@ func parseWireGuardProfile(data []byte) (domain.ParseResult, error) {
 		if prefixList(peer["allowed_ips"]) == nil {
 			peer["allowed_ips"] = []any{"0.0.0.0/0", "::/0"}
 		}
-		peers = 1
 		obj["peers"] = []any{peer}
 	}
 	if missing := wireGuardMissing(obj, peer); len(missing) > 0 {
 		return result, errors.New("wireguard profile is missing " + strings.Join(missing, ", "))
 	}
-	node, err := makeNode("warp", obj)
+	node, err := makeNode(name, obj)
 	if err != nil {
 		return result, err
 	}
@@ -165,10 +156,30 @@ func parseWireGuardProfile(data []byte) (domain.ParseResult, error) {
 	if reserved == nil {
 		result.Warnings = append(result.Warnings, "no Reserved or ClientId found in profile; Cloudflare WARP peers usually reject handshakes without reserved bytes")
 	}
-	if peers == 0 {
-		result.Warnings = append(result.Warnings, "profile has no [Peer] section")
-	}
 	return finish(result)
+}
+
+// appendWireGuardClientID decodes the "# client_id: <base64>" comment whose
+// last three bytes are the WARP reserved field.
+func appendWireGuardClientID(reserved []any, line string, index int, result *domain.ParseResult) []any {
+	const marker = "client_id:"
+	comment := strings.TrimSpace(strings.TrimPrefix(line, "#"))
+	if len(comment) <= len(marker) || !strings.EqualFold(comment[:len(marker)], marker) {
+		return reserved
+	}
+	// Slice the payload out of the original comment: lowercasing for the
+	// prefix comparison would corrupt the base64 payload's case.
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(comment[len(marker):]))
+	if err != nil || len(decoded) < 3 {
+		result.Warnings = append(result.Warnings, wireguardWarning(index, "invalid ClientId base64"))
+		return reserved
+	}
+	tail := decoded[len(decoded)-3:]
+	reserved = make([]any, len(tail))
+	for i, b := range tail {
+		reserved[i] = int(b)
+	}
+	return reserved
 }
 
 // normalizeWireGuard converts the pre-1.12 sing-box wireguard outbound schema
@@ -192,8 +203,11 @@ func normalizeWireGuard(obj map[string]any) error {
 		peer["persistent_keepalive_interval"] = keepalive
 		delete(obj, "persistent_keepalive_interval")
 	}
-	peer["address"] = cmpOr(obj["server"], "engage.cloudflareclient.com")
-	peer["port"] = numberOr(obj["server_port"], 2408)
+	peer["address"] = cmp.Or(text(obj["server"]), "engage.cloudflareclient.com")
+	peer["port"] = 2408
+	if port, err := number(obj["server_port"]); err == nil {
+		peer["port"] = port
+	}
 	delete(obj, "server")
 	delete(obj, "server_port")
 	delete(obj, "peer_public_key")
@@ -226,8 +240,7 @@ func wireguardWarning(index int, message string) string {
 	return "wireguard line " + strconv.Itoa(index+1) + ": " + message
 }
 
-// prefixList appends entries while trimming spaces; a fresh slice is returned
-// on first use so the JSON value is always a plain string array.
+// prefixList returns value as an existing []any, or nil.
 func prefixList(value any) []any {
 	list, _ := value.([]any)
 	return list
@@ -249,31 +262,9 @@ func reservedValues(value string) []any {
 	fields := strings.Split(value, ",")
 	reserved := make([]any, 0, len(fields))
 	for _, field := range fields {
-		if byte_, err := strconv.Atoi(strings.TrimSpace(field)); err == nil && byte_ >= 0 && byte_ <= 255 {
-			reserved = append(reserved, byte_)
+		if byteValue, err := strconv.Atoi(strings.TrimSpace(field)); err == nil && byteValue >= 0 && byteValue <= 255 {
+			reserved = append(reserved, byteValue)
 		}
 	}
 	return reserved
-}
-
-func rawReserved(bytes []byte) []any {
-	reserved := make([]any, len(bytes))
-	for i, b := range bytes {
-		reserved[i] = int(b)
-	}
-	return reserved
-}
-
-func cmpOr(value any, fallback string) string {
-	if text(value) != "" {
-		return text(value)
-	}
-	return fallback
-}
-
-func numberOr(value any, fallback int) int {
-	if n, err := number(value); err == nil {
-		return n
-	}
-	return fallback
 }

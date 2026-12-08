@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"encoding/json"
 	"testing"
 )
 
@@ -15,23 +14,6 @@ func TestNodeIDIncludesSubscriptionIDNodeNameAndSeparator(t *testing.T) {
 	} {
 		if got := NodeID(tc.subscriptionID, tc.name); got != tc.want {
 			t.Errorf("NodeID(%q, %q) = %q, want %q", tc.subscriptionID, tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestEqualOutboundIgnoresObjectOrderingWithoutRoundingNumbers(t *testing.T) {
-	for _, test := range []struct {
-		left, right string
-		equal       bool
-	}{
-		{`{"type":"socks","tls":{"enabled":true,"server_name":"example.test"}}`, ` {"tls": {"server_name":"example.test", "enabled":true}, "type":"socks"} `, true},
-		{`{"port":9007199254740992}`, `{"port":9007199254740993}`, false},
-		{`{"ports":[1,2]}`, `{"ports":[2,1]}`, false},
-		{`{"tls":false}`, `{"tls":true}`, false},
-		{`{"type":"socks"}`, `not JSON`, false},
-	} {
-		if got := EqualOutbound(json.RawMessage(test.left), json.RawMessage(test.right)); got != test.equal {
-			t.Errorf("EqualOutbound(%s, %s)=%v, want %v", test.left, test.right, got, test.equal)
 		}
 	}
 }

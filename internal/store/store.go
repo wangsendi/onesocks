@@ -267,50 +267,36 @@ func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, er
 	return results, rows.Err()
 }
 
-// RecordProbe updates the supplied result for an existing node. Results are
-// keyed by node identity and are written regardless of outbound changes.
-func (s *Store) RecordProbe(ctx context.Context, id string, result Diagnostics) (bool, error) {
+// RecordProbe updates the supplied result for a node. Results are keyed by
+// node identity, written regardless of outbound changes; a missing node row
+// makes the update a no-op.
+func (s *Store) RecordProbe(ctx context.Context, id string, result Diagnostics) error {
 	var latency, ipCheck any
 	if result.Latency != nil {
 		data, err := json.Marshal(result.Latency)
 		if err != nil {
-			return false, err
+			return err
 		}
 		latency = string(data)
 	}
 	if result.IPCheck != nil {
 		data, err := json.Marshal(result.IPCheck)
 		if err != nil {
-			return false, err
+			return err
 		}
 		ipCheck = string(data)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ?)", id).Scan(&exists); err != nil {
-		return false, err
-	}
-	if !exists {
-		return false, nil
-	}
-	updated, err := tx.ExecContext(ctx, `UPDATE nodes SET
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET
 		latency_json = COALESCE(?, latency_json), ip_check_json = COALESCE(?, ip_check_json)
-		WHERE id = ?`, latency, ipCheck, id)
-	if err != nil {
-		return false, err
+		WHERE id = ?`, latency, ipCheck, id); err != nil {
+		return err
 	}
-	count, err := updated.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return count > 0, nil
+	return tx.Commit()
 }
 
 func (s *Store) Delete(ctx context.Context, generation uint64, id string) error {

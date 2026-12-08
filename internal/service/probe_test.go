@@ -416,7 +416,7 @@ func TestProbeResultsAndFailuresSurviveManagerRestart(t *testing.T) {
 	default:
 		t.Fatal("subscription did not refresh when its saved interval elapsed")
 	}
-	if got := restarted.Nodes(""); got.Generation != want.Generation+1 || domain.EqualOutbound(got.Items[0].Outbound, want.Items[0].Outbound) {
+	if got := restarted.Nodes(""); got.Generation != want.Generation+1 || bytes.Equal(got.Items[0].Outbound, want.Items[0].Outbound) {
 		t.Fatal("scheduled refresh did not publish updated nodes")
 	}
 }

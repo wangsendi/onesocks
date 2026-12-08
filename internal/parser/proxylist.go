@@ -12,17 +12,17 @@ import (
 // Provider panels commonly export proxy pools as host:port:user:pass lines.
 // These entries are imported as HTTP CONNECT proxies; SOCKS5 pools should be
 // distributed as socks5:// URI lists and are accepted in the same document.
+// Detection is simply "this line parses as an entry".
 func looksLikeProxyList(line string) bool {
-	host, port, _, ok := splitProxyEntry(line)
-	return ok && validListHost(host) && validListPort(port)
+	_, err := proxyListEntry(line)
+	return err == nil
 }
 
-func parseProxyList(data []byte) (domain.ParseResult, error) {
+func parseProxyList(lines []string) (domain.ParseResult, error) {
 	var result domain.ParseResult
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-	for i, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "//") {
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" || isComment(line) {
 			continue
 		}
 		if hasURIScheme(line) {
@@ -44,8 +44,8 @@ func proxyListEntry(line string) (domain.NodeSpec, error) {
 	if !validListHost(host) {
 		return domain.NodeSpec{}, errors.New("invalid server address")
 	}
-	port, err := strconv.Atoi(portText)
-	if err != nil || port < 1 || port > 65535 {
+	port, ok := parsePort(portText)
+	if !ok {
 		return domain.NodeSpec{}, errors.New("invalid server port")
 	}
 	obj := map[string]any{"type": "http", "server": host, "server_port": port}
@@ -80,9 +80,11 @@ func splitProxyEntry(line string) (host, port, credentials string, ok bool) {
 	return strings.TrimSpace(host), port, credentials, true
 }
 
-func validListPort(port string) bool {
+// parsePort validates and converts a textual port in one step; every format
+// parser shares this rule.
+func parsePort(port string) (int, bool) {
 	value, err := strconv.Atoi(port)
-	return err == nil && value >= 1 && value <= 65535
+	return value, err == nil && value >= 1 && value <= 65535
 }
 
 func validListHost(host string) bool {

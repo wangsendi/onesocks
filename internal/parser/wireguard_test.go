@@ -97,11 +97,11 @@ func TestWireGuardConfWithoutReservedWarns(t *testing.T) {
 
 func TestWireGuardConfRejectsIncompleteProfiles(t *testing.T) {
 	for name, document := range map[string]string{
-		"no peer":       "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\nAddress = 10.0.0.2/32\n",
-		"no address":    "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = engage.cloudflareclient.com:2408\n",
-		"no private":    "[Interface]\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = engage.cloudflareclient.com:2408\n",
-		"no endpoint":   "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\n",
-		"bad endpoint":  "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = engage\n",
+		"no peer":      "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\nAddress = 10.0.0.2/32\n",
+		"no address":   "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = engage.cloudflareclient.com:2408\n",
+		"no private":   "[Interface]\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = engage.cloudflareclient.com:2408\n",
+		"no endpoint":  "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\n",
+		"bad endpoint": "[Interface]\nPrivateKey = kEQENLkCgEMc8WvEBtpRC07GVbUyKP9beAa8d3FbHlk=\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\nEndpoint = engage\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if result, err := Parse([]byte(document)); err == nil || len(result.Nodes) != 0 {

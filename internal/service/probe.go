@@ -21,9 +21,9 @@ const (
 )
 
 type nodeDiagnostics struct {
-	latency  *domain.LatencyResult
-	ipCheck  *domain.IPCheckResult
-	running  map[string]bool
+	latency *domain.LatencyResult
+	ipCheck *domain.IPCheckResult
+	running map[string]bool
 }
 
 // Called with m.mu held when publishing a generation. Diagnostic state is
@@ -98,11 +98,10 @@ func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(state.running, kind)
-	current := m.diagnostics[id]
-	if current == nil {
+	if m.diagnostics[id] == nil {
 		return domain.NodeInfo{}, coded("not_found", "node was removed during the probe")
 	}
-	if _, err := m.store.RecordProbe(m.ctx, id, store.Diagnostics{Latency: latency, IPCheck: ipCheck}); err != nil {
+	if err := m.store.RecordProbe(m.ctx, id, store.Diagnostics{Latency: latency, IPCheck: ipCheck}); err != nil {
 		return domain.NodeInfo{}, coded("storage_failed", "could not persist node probe: "+err.Error())
 	}
 	if kind == "latency" {

@@ -34,8 +34,8 @@ func TestSQLiteDiagnosticsSurviveReopenAndEquivalentRefresh(t *testing.T) {
 	want := testDiagnostics()
 	// Separate updates must retain the other diagnostic result.
 	for _, result := range []Diagnostics{{Latency: want.Latency}, {IPCheck: want.IPCheck}} {
-		if updated, err := s.RecordProbe(ctx, id, result); err != nil || !updated {
-			t.Fatalf("RecordProbe updated=%v error=%v", updated, err)
+		if err := s.RecordProbe(ctx, id, result); err != nil {
+			t.Fatalf("RecordProbe: %v", err)
 		}
 	}
 	if err := s.Close(); err != nil {
@@ -49,8 +49,8 @@ func TestSQLiteDiagnosticsSurviveReopenAndEquivalentRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertDiagnostics(t, s, map[string]Diagnostics{id: want})
-	if updated, err := s.RecordProbe(ctx, id, Diagnostics{IPCheck: want.IPCheck}); err != nil || !updated {
-		t.Fatalf("equivalent outbound rejected: updated=%v error=%v", updated, err)
+	if err := s.RecordProbe(ctx, id, Diagnostics{IPCheck: want.IPCheck}); err != nil {
+		t.Fatalf("equivalent outbound rejected: %v", err)
 	}
 	assertTestState(t, s, State{Generation: 2, Subscriptions: []Subscription{sub}})
 }
@@ -64,8 +64,8 @@ func TestSQLiteDiagnosticsPersistAcrossOutboundChangesAndDeletedNodes(t *testing
 	}
 	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
 	original := sub.Nodes[0].Outbound
-	if updated, err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil || !updated {
-		t.Fatal(updated, err)
+	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
+		t.Fatal(err)
 	}
 	sub.Nodes[0].Outbound = json.RawMessage(strings.Replace(string(original), "443", "444", 1))
 	if err := s.Put(ctx, 2, sub); err != nil {
@@ -73,8 +73,8 @@ func TestSQLiteDiagnosticsPersistAcrossOutboundChangesAndDeletedNodes(t *testing
 	}
 	// Probe results are keyed by node identity and survive outbound changes.
 	assertDiagnostics(t, s, map[string]Diagnostics{id: testDiagnostics()})
-	if updated, err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil || !updated {
-		t.Fatalf("changed outbound rejected diagnostics: updated=%v error=%v", updated, err)
+	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
+		t.Fatalf("changed outbound rejected diagnostics: %v", err)
 	}
 	removed := sub.Nodes[0]
 	sub.Nodes = sub.Nodes[1:]
@@ -82,16 +82,17 @@ func TestSQLiteDiagnosticsPersistAcrossOutboundChangesAndDeletedNodes(t *testing
 		t.Fatal(err)
 	}
 	assertDiagnostics(t, s, map[string]Diagnostics{})
-	if updated, err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil || updated {
-		t.Fatalf("deleted node accepted diagnostics: updated=%v error=%v", updated, err)
+	// A deleted node row makes the update a no-op; assert via LoadDiagnostics.
+	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
+		t.Fatalf("deleted node diagnostics write failed: %v", err)
 	}
 	sub.Nodes = append([]domain.NodeSpec{removed}, sub.Nodes...)
 	if err := s.Put(ctx, 4, sub); err != nil {
 		t.Fatal(err)
 	}
 	assertDiagnostics(t, s, map[string]Diagnostics{})
-	if updated, err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil || !updated {
-		t.Fatal(updated, err)
+	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.Delete(ctx, 5, sub.ID); err != nil {
 		t.Fatal(err)
@@ -108,16 +109,16 @@ func TestSQLiteDiagnosticsWriteFailureKeepsPreviousResults(t *testing.T) {
 	}
 	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
 	want := testDiagnostics()
-	if updated, err := s.RecordProbe(ctx, id, want); err != nil || !updated {
-		t.Fatal(updated, err)
+	if err := s.RecordProbe(ctx, id, want); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`CREATE TRIGGER fail_probe BEFORE UPDATE OF latency_json ON nodes
 		BEGIN SELECT RAISE(ABORT, 'injected diagnostic failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	failed := Diagnostics{Latency: &domain.LatencyResult{CheckedAt: time.Now().UTC(), Error: "new result"}}
-	if updated, err := s.RecordProbe(ctx, id, failed); err == nil || updated || !strings.Contains(err.Error(), "injected diagnostic failure") {
-		t.Fatalf("injected failure was not reported: updated=%v error=%v", updated, err)
+	if err := s.RecordProbe(ctx, id, failed); err == nil || !strings.Contains(err.Error(), "injected diagnostic failure") {
+		t.Fatalf("injected failure was not reported: %v", err)
 	}
 	assertDiagnostics(t, s, map[string]Diagnostics{id: want})
 	assertTestState(t, s, State{Generation: 1, Subscriptions: []Subscription{sub}})
@@ -158,8 +159,8 @@ func TestSQLiteVersionTwoUpgradePreservesExistingData(t *testing.T) {
 	s := openTestStore(t, path)
 	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
 	assertDiagnostics(t, s, map[string]Diagnostics{})
-	if updated, err := s.RecordProbe(context.Background(), id, testDiagnostics()); err != nil || !updated {
-		t.Fatalf("migrated database did not accept diagnostics: %v %v", updated, err)
+	if err := s.RecordProbe(context.Background(), id, testDiagnostics()); err != nil {
+		t.Fatalf("migrated database did not accept diagnostics: %v", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -186,8 +187,8 @@ func TestSQLiteVersionThreeUpgradePreservesDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
-	if updated, err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil || !updated {
-		t.Fatal(updated, err)
+	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`ALTER TABLE subscriptions DROP COLUMN traffic_json; PRAGMA user_version = 3;`); err != nil {
 		t.Fatal(err)
