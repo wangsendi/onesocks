@@ -12,7 +12,11 @@ import (
 	"time"
 )
 
-//go:embed assets/*
+// dist is produced by `npm run build --prefix frontend` (see the README). It is
+// not committed, so building this package without building the UI first fails
+// loudly here instead of serving a stale page.
+//
+//go:embed dist/*
 var assets embed.FS
 
 // etags caches one strong validator per embedded asset so repeat visits get
@@ -33,10 +37,10 @@ func assetETag(name string, data []byte) string {
 func New(api http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		serveAsset(w, r, "assets/index.html")
+		serveAsset(w, r, "dist/index.html")
 	})
 	mux.HandleFunc("GET /assets/{file...}", func(w http.ResponseWriter, r *http.Request) {
-		serveAsset(w, r, "assets/"+r.PathValue("file"))
+		serveAsset(w, r, "dist/assets/"+r.PathValue("file"))
 	})
 	return gzipResponse(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Forward before ServeMux so its path cleaning cannot redirect or alter

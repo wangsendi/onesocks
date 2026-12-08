@@ -235,7 +235,15 @@ make build VERSION=v0.2.0
 bash scripts/package.sh v0.2.0 linux amd64
 ```
 
-构建使用 `with_utls,with_gvisor` 支持 uTLS、Reality 和 WireGuard 网络栈。界面静态资源通过 `go:embed` 内嵌，修改后需要重新构建并重启。
+构建使用 `with_utls,with_gvisor` 支持 uTLS、Reality 和 WireGuard 网络栈。管理界面是 `frontend/` 下的 React 19 + Vite 应用，构建产物输出到 `internal/webui/dist/` 并通过 `go:embed` 内嵌；`make ui`（`make build` / `make test` / `make run` 会自动执行）负责重新构建，缺少构建产物时 `go build` 会直接报错。
+
+### 前端开发
+
+```bash
+npm ci --prefix frontend
+npm run dev --prefix frontend     # Vite 开发服务器，/api 代理到 127.0.0.1:10802
+npm run build --prefix frontend   # 输出 internal/webui/dist/，之后 `go run` 即可访问
+```
 
 推送 `v*` 版本标签会触发[发布工作流](https://github.com/wangsendi/onesocks/blob/main/.github/workflows/release.yml)：运行测试、打包六个平台、生成 SHA-256 校验文件、上传多架构 GHCR 镜像并创建 GitHub Release。发布使用仓库自动提供的 `GITHUB_TOKEN`，权限为 `contents: write` 和 `packages: write`，无需单独配置镜像仓库密钥。首次创建 GHCR Package 后，仓库所有者可能需要在 Package 设置中将可见性改为 **Public**，才能匿名拉取镜像。
 

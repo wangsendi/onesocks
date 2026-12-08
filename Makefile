@@ -2,20 +2,25 @@ GO ?= go
 VERSION ?= dev
 TAGS ?= with_utls,with_gvisor
 
-.PHONY: build run test race clean
+.PHONY: build ui run test race clean
 
-build:
+build: ui
 	mkdir -p bin
 	$(GO) build -tags '$(TAGS)' -trimpath -ldflags '-s -w -X main.version=$(VERSION)' -o bin/onesocks ./cmd/onesocks
 
-run:
+ui:
+	npm ci --prefix frontend
+	npm run build --prefix frontend
+
+run: ui
 	$(GO) run -tags '$(TAGS)' ./cmd/onesocks -config configs/config.example.yaml
 
-test:
+test: ui
 	$(GO) test -tags '$(TAGS)' ./...
 
-race:
+race: ui
 	$(GO) test -race -tags '$(TAGS)' ./...
 
 clean:
 	rm -f bin/onesocks
+	rm -rf internal/webui/dist

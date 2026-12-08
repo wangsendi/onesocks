@@ -1,0 +1,40 @@
+body {
+  margin: 0;
+}
+
+.entry-panel {
+  position: relative;
+  width: min(420px, calc(100% - 40px));
+  margin: min(15vh, 140px) auto 48px;
+  padding: 36px;
+  border-radius: 16px;
+  background: var(--ant-color-bg-container, #fff);
+  border: 1px solid var(--ant-color-border-secondary, #e5e8e1);
+}
+
+.wordmark {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -1px;
+  line-height: 1.2;
+}
+
+.skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link:focus {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 20;
+  padding: 12px 20px;
+  border-radius: 10px;
+  color: #fff;
+  background: #1668dc;
+}

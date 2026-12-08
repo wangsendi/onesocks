@@ -15,6 +15,8 @@ esac
 
 cd "$(dirname "$0")/.."
 mkdir -p dist
+npm ci --prefix frontend
+npm run build --prefix frontend
 archive="onesocks_${version#v}_${target_os}_${target_arch}"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

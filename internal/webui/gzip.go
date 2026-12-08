@@ -67,6 +67,23 @@ func (g *gzipResponseWriter) start() {
 	g.gz.Reset(g.ResponseWriter)
 }
 
+// WriteHeader is the last point at which the handler's header map is still
+// live: the response writer clones it inside WriteHeader, so both the payload
+// encoding decision and the Content-Length retraction must happen here.
+// http.ServeContent commits a pre-gzip Content-Length that cannot be retracted
+// afterwards, and a client would wait for that many uncompressed bytes and see
+// a truncated transfer. Bodyless statuses never produce a compressed stream.
+func (g *gzipResponseWriter) WriteHeader(status int) {
+	if status == http.StatusNoContent || status == http.StatusNotModified || !g.usable() {
+		g.excluded = true
+		g.ResponseWriter.WriteHeader(status)
+		return
+	}
+	g.Header().Del("Content-Length")
+	g.start()
+	g.ResponseWriter.WriteHeader(status)
+}
+
 func (g *gzipResponseWriter) Write(data []byte) (int, error) {
 	g.wroteBody = true
 	g.once.Do(func() {

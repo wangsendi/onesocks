@@ -41,10 +41,13 @@ go.work.sum
 /output/
 /.playwright-cli/
 
+# Web UI (frontend build output is embedded from internal/webui/dist; build it
+# with `make ui` before `go build`/`go test`, see README)
+/frontend/node_modules/
+/internal/webui/dist/
+
 # Local development notes
 /docs/
 
 # Application logs
 *.log
-.claude/worktrees/
-.playwright-cli/

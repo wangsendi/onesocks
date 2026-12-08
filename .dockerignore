@@ -8,3 +8,7 @@
 !configs/
 !configs/config.docker.yaml
 !LICENSE
+!frontend/
+!frontend/**
+frontend/node_modules
+

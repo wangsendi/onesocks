@@ -235,7 +235,15 @@ make build VERSION=v0.2.0
 bash scripts/package.sh v0.2.0 linux amd64
 ```
 
-Builds use `with_utls,with_gvisor` for uTLS, Reality and the WireGuard netstack. UI assets are embedded using `go:embed`; rebuild and restart after changing them.
+Builds use `with_utls,with_gvisor` for uTLS, Reality and the WireGuard netstack. The web UI is a React 19 + Vite app in `frontend/`, built to `internal/webui/dist/` and embedded with `go:embed`; `make ui` (run automatically by `make build`/`make test`/`make run`) rebuilds it, and `go build` fails if the build output is missing.
+
+### Web UI development
+
+```bash
+npm ci --prefix frontend
+npm run dev --prefix frontend     # Vite dev server, proxies /api to 127.0.0.1:10802
+npm run build --prefix frontend   # writes internal/webui/dist/, then `go run` serves it
+```
 
 Pushing a `v*` version tag runs the [release workflow](https://github.com/wangsendi/onesocks/blob/main/.github/workflows/release.yml): tests, six platform archives, SHA-256 checksums, multi-architecture GHCR images, and a GitHub Release. Publishing uses the repository's automatic `GITHUB_TOKEN` with `contents: write` and `packages: write`; no separate registry secret is needed. For a newly created GHCR package, the repository owner may need to set its visibility to **Public** in package settings to allow anonymous pulls.
 
