@@ -24,8 +24,11 @@ import (
 	"github.com/sagernet/sing-box/protocol/anytls"
 	"github.com/sagernet/sing-box/protocol/direct"
 	boxhttp "github.com/sagernet/sing-box/protocol/http"
+	"github.com/sagernet/sing-box/protocol/hysteria"
 	"github.com/sagernet/sing-box/protocol/hysteria2"
 	"github.com/sagernet/sing-box/protocol/shadowsocks"
+	"github.com/sagernet/sing-box/protocol/snell"
+	"github.com/sagernet/sing-box/protocol/tuic"
 	"github.com/sagernet/sing-box/protocol/socks"
 	"github.com/sagernet/sing-box/protocol/trojan"
 	"github.com/sagernet/sing-box/protocol/vless"
@@ -58,6 +61,9 @@ func Context(ctx context.Context) context.Context {
 	vless.RegisterOutbound(out)
 	vmess.RegisterOutbound(out)
 	hysteria2.RegisterOutbound(out)
+	hysteria.RegisterOutbound(out)
+	tuic.RegisterOutbound(out)
+	snell.RegisterOutbound(out)
 	anytls.RegisterOutbound(out)
 	endpoints := endpoint.NewRegistry()
 	// WireGuard is endpoint-only since sing-box 1.12; the outbound manager
