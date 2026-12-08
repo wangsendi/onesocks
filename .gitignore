@@ -43,3 +43,6 @@ go.work.sum
 
 # Local development notes
 /docs/
+
+# Application logs
+*.log

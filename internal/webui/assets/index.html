@@ -10,7 +10,7 @@
   <title>OneSocks · 节点管理</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/assets/app.css">
-  <script src="/assets/app.js" defer></script>
+  <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
   <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -144,6 +144,16 @@
       <details id="subscription-advanced" class="advanced-settings"><summary>更新设置</summary><div class="field"><label for="subscription-interval">自动更新间隔</label><input id="subscription-interval" type="text" placeholder="6h" autocomplete="off"></div></details>
       <p id="subscription-error" class="form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button class="button secondary close-dialog" type="button">取消</button><button id="subscription-submit" class="button primary" type="submit">添加并拉取</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="warp-dialog" class="confirm-dialog" aria-labelledby="warp-title">
+    <form id="warp-form">
+      <div class="dialog-heading"><h2 id="warp-title">注册 WARP 节点</h2><button class="close-button close-dialog" type="button" aria-label="关闭注册窗口">×</button></div>
+      <div class="field"><label for="warp-count">注册数量</label><input id="warp-count" type="number" min="1" max="50" step="1" value="5" required inputmode="numeric"></div>
+      <p class="field-help">通过 Cloudflare 公开注册接口批量创建 WARP 身份，自动并入「WARP」订阅；已有节点会保留并顺延编号。</p>
+      <p id="warp-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button class="button secondary close-dialog" type="button">取消</button><button id="warp-submit" class="button primary" type="submit">注册并导入</button></div>
     </form>
   </dialog>
 

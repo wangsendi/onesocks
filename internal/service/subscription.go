@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"onesocks/internal/parser"
 	"onesocks/internal/store"
 	"onesocks/internal/warp"
+
+	"github.com/sagernet/sing/common/control"
 )
 
 func (m *Manager) prepare(sub store.Subscription) (store.Subscription, error) {
@@ -271,4 +274,31 @@ func (m *Manager) refreshDue(now time.Time) {
 			slog.Warn("subscription refresh failed", "subscription_id", sub.ID, "error", err.Error())
 		}
 	}
+}
+
+// newSubscriptionTransport carries subscription fetches; optional interface
+// binding keeps them off a TUN device alongside node traffic.
+func newSubscriptionTransport(options Options) *http.Transport {
+	transport := &http.Transport{
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
+	if options.OutboundInterface != "" {
+		transport.DialContext = newBoundSubscriptionDialer(options).DialContext
+	}
+	return transport
+}
+
+func newBoundSubscriptionDialer(options Options) *net.Dialer {
+	dialer := &net.Dialer{
+		Timeout:   options.FetchTimeout,
+		KeepAlive: 30 * time.Second,
+		Control:   control.BindToInterface(control.NewDefaultInterfaceFinder(), options.OutboundInterface, -1),
+	}
+	dialer.Resolver = &net.Resolver{
+		PreferGo: true,
+		// Resolver.Dial supplies a numeric DNS server address, so this also
+		// binds DNS without recursively resolving the DNS server itself.
+		Dial: dialer.DialContext,
+	}
+	return dialer
 }
