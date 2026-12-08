@@ -200,29 +200,42 @@ func putNodes(ctx context.Context, tx *sql.Tx, subscriptionID string, nodes []do
 		return err
 	}
 	defer stmt.Close()
-	for _, node := range domain.UniqueNodes(nodes) {
-		// Probe results are keyed by node identity and intentionally survive
-		// outbound changes: providers rotate entry servers while exits stay
-		// put, and re-proving every node after each refresh is too costly.
+	// Probe results are keyed by node identity and intentionally survive
+	// outbound changes: providers rotate entry servers while exits stay put,
+	// and re-proving every node after each refresh is too costly.
+	kept := domain.UniqueNodes(nodes)
+	for _, node := range kept {
 		if _, err := stmt.ExecContext(ctx, domain.NodeID(subscriptionID, node.Name), subscriptionID, node.Name, string(node.Outbound)); err != nil {
 			return err
 		}
 	}
-	for _, node := range uniqueNames(nodes) {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM nodes WHERE subscription_id = ? AND name = ?", subscriptionID, node); err != nil {
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM nodes WHERE subscription_id = ?", subscriptionID)
+	if err != nil {
+		return err
+	}
+	stored := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		stored[name] = true
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, node := range kept {
+		delete(stored, node.Name)
+	}
+	for name := range stored {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM nodes WHERE subscription_id = ? AND name = ?", subscriptionID, name); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func uniqueNames(nodes []domain.NodeSpec) []string {
-	kept := domain.UniqueNodes(nodes)
-	names := make([]string, 0, len(kept))
-	for _, node := range kept {
-		names = append(names, node.Name)
-	}
-	return names
 }
 
 func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, error) {
