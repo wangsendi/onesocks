@@ -1,0 +1,17 @@
+# golangci-lint v2 config. Run with `make lint` (the binary must be installed
+# separately; see https://golangci-lint.run).
+#
+# Default linters (errcheck, govet, ineffassign, staticcheck, unused) stay on;
+# only misspell is added as an extra linter and gofmt as a formatter.
+# Deliberately minimal: no exclusions or settings unless CI shows a need —
+# over-configured lint files rot.
+version: "2"
+
+linters:
+  enable:
+    - misspell
+    - unused
+
+formatters:
+  enable:
+    - gofmt

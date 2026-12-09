@@ -1,0 +1,39 @@
+name: Test
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      # Tag-gated test files (//go:build with_utls / with_gvisor) only compile when
+      # tests run with -tags, so they must be exercised explicitly here; untagged
+      # runs never see them. internal/webui is tag-independent but needs a frontend
+      # build for go:embed, so it is covered by the untagged full run below instead.
+      - name: Tagged tests
+        run: go test -count=1 -tags with_utls,with_gvisor ./internal/engine/... ./internal/parser/ ./internal/service/ ./internal/integration/
+      # The untagged full run includes internal/webui, whose go:embed needs the
+      # frontend build output; build it first (mirrors the release workflow).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend
+      - name: Untagged tests
+        run: go test -count=1 ./internal/...

@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # One PR per outdated module.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Frontend dependencies (built with `make ui`, embedded via internal/webui).
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+
+  # GitHub Actions used in .github/workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
