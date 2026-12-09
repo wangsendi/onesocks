@@ -1,6 +1,6 @@
 // Combined store: a single zustand store assembled from the slice files in
 // this directory. Components keep importing { useStore } from "../store" (the
-// src/store.ts shim re-exports this module), so nothing outside changes.
+// imported by every component as "../store".
 // Slices never import each other; cross-slice reads and calls go through the
 // combined get().
 

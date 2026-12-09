@@ -24,8 +24,6 @@ export const SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH = "calc(100vh - 344px)";
 // selection checkbox column. Tables render at the container width when it fits
 // and only grow (with a scrollbar) below this point, so cells truncate with
 // ellipsis instead of being squeezed.
-export const NODES_TABLE_SCROLL_X = 1176;
-export const SUBSCRIPTIONS_TABLE_SCROLL_X = 1176;
 
 export type MetricTone = "success" | "warning" | "danger" | "secondary";
 

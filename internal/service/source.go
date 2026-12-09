@@ -19,20 +19,12 @@ import (
 // prefix resolves to one implementation, so adding a content source means
 // adding a resolver case instead of another special case in the fetch path.
 type source interface {
-	// kind names the source ("url", "manual", "warp-pool") for warnings and
-	// diagnostics.
-	kind() string
 	// fetch produces the raw subscription content, or nil when the source
 	// manages its nodes itself (manual imports, the WARP pool) and a refresh
 	// only refreshes the bookkeeping. Non-nil content, possibly empty, is
 	// parsed by the caller, which leaves the subscription untouched when the
 	// parse fails.
 	fetch(ctx context.Context, sub *store.Subscription) (content []byte, warnings []string, err error)
-	// refreshable reports whether periodic refresh makes sense for this kind
-	// of source. The scheduler keys on the subscription's refresh interval,
-	// which manual imports carry as "0"; this records the same intent on the
-	// source itself.
-	refreshable() bool
 }
 
 // resolveSource dispatches on the subscription URL prefix. Anything that is
@@ -50,9 +42,6 @@ func (m *Manager) resolveSource(sub *store.Subscription) source {
 
 // urlSource fetches subscription content from a provider URL over HTTP.
 type urlSource struct{ m *Manager }
-
-func (urlSource) kind() string      { return "url" }
-func (urlSource) refreshable() bool { return true }
 
 func (s urlSource) fetch(ctx context.Context, sub *store.Subscription) ([]byte, []string, error) {
 	m := s.m
@@ -103,9 +92,6 @@ func (s urlSource) fetch(ctx context.Context, sub *store.Subscription) ([]byte, 
 // refreshes only the bookkeeping.
 type manualSource struct{}
 
-func (manualSource) kind() string      { return "manual" }
-func (manualSource) refreshable() bool { return false }
-
 func (manualSource) fetch(context.Context, *store.Subscription) ([]byte, []string, error) {
 	return nil, []string{ManualNoRefreshWarning}, nil
 }
@@ -120,9 +106,6 @@ const warpPoolNoRefreshWarning = "registered WARP identities ignore refreshes; e
 // scheduled (it carries a refresh interval) and a refresh only refreshes the
 // bookkeeping.
 type warpPoolSource struct{}
-
-func (warpPoolSource) kind() string      { return "warp-pool" }
-func (warpPoolSource) refreshable() bool { return true }
 
 func (warpPoolSource) fetch(context.Context, *store.Subscription) ([]byte, []string, error) {
 	return nil, []string{warpPoolNoRefreshWarning}, nil
