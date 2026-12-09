@@ -10,29 +10,31 @@ OneSocks is a single Go binary with an embedded Web UI, a sing-box protocol engi
 
 ![OneSocks node list with latency, exit IP, filters and pagination](.github/assets/nodes.png)
 
-*Real application UI with fictional demonstration data. The Web UI currently uses Simplified Chinese.*
+*Real application UI with fictional demonstration data. The Web UI supports Simplified Chinese and English.*
 
 ## Features
 
-- Manage multiple subscriptions with scheduled and manual refreshes.
+- Manage multiple subscriptions with scheduled and manual refreshes, or import pasted node content as a manual subscription.
 - Show subscription traffic usage, remaining quota, and expiry when supplied by the provider.
 - Select a node by its stable ID or unique full name, using a single SOCKS5 port.
+- Enable or disable individual nodes; disabled nodes stay listed but stop accepting new sessions.
 - Forward TCP and SOCKS5 UDP, including QUIC / HTTP/3 when the client and upstream node support UDP.
 - Probe HTTP latency, exit IP, location, and IP risk, with a shared concurrency limit and streamed batch results.
 - Search, filter, sort, paginate, and export nodes as CSV, SOCKS5 links, or JSON.
 - Keep subscriptions, nodes, and probe results across restarts in SQLite.
+- Switch between light and dark themes, and between Simplified Chinese and English, in the Web UI.
 
-Supported imports: **Clash / Mihomo YAML**, **Surge profiles**, **sing-box JSON**, **V2Ray / Xray JSON**, **URI lists**, **provider proxy lists**, **WireGuard profiles**, and **Base64-encoded subscriptions**. Supported node protocols include **Shadowsocks, VLESS, VMess, Trojan, Hysteria2, AnyTLS, HTTP, SOCKS5, and WireGuard**, with TLS, Reality, WebSocket, and gRPC where applicable. Paste the HTTP(S) subscription URL into the Web UI or the existing subscription API—no format selection is needed.
+Subscriptions are added by URL or by pasting node content into the Web UI or the import API. Supported documents: **Clash / Mihomo YAML**, **Surge profiles**, **sing-box JSON**, **V2Ray / Xray JSON**, **URI lists**, **provider proxy lists**, **WireGuard profiles**, and **Base64-encoded subscriptions**—the format is detected automatically, and one pasted document may mix share links with `host:port:user:pass` lines. A paste import becomes a **manual subscription**: it is named 手动导入 (Manual import) by default, is never fetched again, and its content is parsed only at import time. Supported node protocols include **Shadowsocks, VLESS, VMess, Trojan, Hysteria2, Hysteria (v1), TUIC, Snell, AnyTLS, HTTP, SOCKS5, and WireGuard**, with TLS, Reality, WebSocket, and gRPC where applicable. Share links cover `ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://` (`hy2://`), `tuic://`, `anytls://`, `http(s)://`, `socks5://` / `socks5h://`, and `wireguard://`; Shadowsocks links accept the `udp-over-tcp` flag, and HTTP / SOCKS5 links accept base64-encoded `user:pass` userinfo.
 
-A provider proxy list is plain text with one `host:port:user:pass` or `host:port` entry per line, imported as HTTP CONNECT proxies with default node names like `http-address:port`; bracketed IPv6 hosts and passwords containing colons are supported. Import SOCKS5 pools as `socks5://user:pass@host:port` links (mixable with proxy lists in the same subscription); HTTP proxies also accept `http(s)://` links. These proxies carry TCP only, without UDP.
+A provider proxy list is plain text with one `host:port:user:pass` or `host:port` entry per line, imported as HTTP CONNECT proxies with default node names like `http-address:port`; bracketed IPv6 hosts and passwords containing colons are supported. Import SOCKS5 pools as `socks5://` or `socks5h://user:pass@host:port` links (mixable with share links and proxy lists in the same subscription); HTTP proxies also accept `http(s)://` links. These proxies carry TCP only, without UDP.
 
-WireGuard nodes import as sing-box endpoints, which is how Cloudflare WARP is used: import a wgcf-generated `[Interface]` / `[Peer]` profile directly as a subscription, and the node is named `warp`. WARP reserved bytes come from the `[Interface]` extension key `Reserved = 1,2,3` or the comment line `# client_id: <base64>`; a profile without them imports with a warning because WARP servers usually reject handshakes lacking reserved bytes. The pre-1.12 sing-box wireguard outbound schema (`server` / `peer_public_key` / `local_address`) is converted to the endpoint schema automatically. Builds require the `with_gvisor` tag (release builds include it).
+WireGuard nodes import as sing-box endpoints, which is how Cloudflare WARP is used: import a wgcf-generated `[Interface]` / `[Peer]` profile or a `wireguard://` share link, and the node is named `warp`. WARP reserved bytes come from the `[Interface]` extension key `Reserved = 1,2,3` or the comment line `# client_id: <base64>`; a profile without them imports with a warning because WARP servers usually reject handshakes lacking reserved bytes. The pre-1.12 sing-box wireguard outbound schema (`server` / `peer_public_key` / `local_address`) is converted to the endpoint schema automatically. Builds require the `with_gvisor` tag (release builds include it).
 
-Instead of preparing a profile, use the "Register WARP" action in the Web UI: it enrolls identities through Cloudflare's public device-registration endpoint and merges them into the "WARP" subscription automatically (up to 50 per call; registering again extends the pool and keeps node numbering stable). Registered subscriptions use the `warp://pool` address — refreshes never refetch them, the pool is managed solely by the register endpoint.
+Instead of preparing a profile, use the "Register WARP" action in the Web UI: it enrolls identities through Cloudflare's public device-registration endpoint and merges them into a pool subscription automatically (up to 50 per call; registering again extends the pool and keeps node numbering stable). The dialog accepts a subscription name and defaults to "WARP"; when another subscription already owns that name, the pool becomes "WARP-2", "WARP-3", and so on. Registered subscriptions use the `warp://pool` address — refreshes never refetch them, the pool is managed solely by the register endpoint.
 
 Clash imports cover the protocols above, TCP / WebSocket / gRPC transports, TLS / Reality, WebSocket early data and HTTP upgrade, and the `obfs` / `v2ray-plugin` Shadowsocks plugins. Unsupported protocols or options are skipped with warnings; if no valid nodes remain, the import fails and a refresh preserves the previous nodes. Proxy groups, rules, DNS settings, chained outbounds, and nested `proxy-providers` are not imported. For a configuration containing only provider references, add the provider’s subscription URL directly.
 
-Surge imports read the `[Proxy]` section or a standalone policy list, including quoted values and comments. Supported protocols are Shadowsocks, VMess, VLESS, Trojan, Hysteria2, and AnyTLS. Other sections and `#!include` files are not imported. V2Ray / Xray imports accept full JSON configurations, individual outbounds, and configuration arrays for Shadowsocks, VMess, VLESS, and Trojan; URI subscriptions used by V2RayN and V2RayNG are also supported. Unsupported transports or protocol features are reported as warnings.
+Surge imports read the `[Proxy]` section or a standalone policy list, including quoted values and comments. Supported protocols are Shadowsocks, VMess, VLESS, Trojan, Hysteria2, AnyTLS, Snell, TUIC, and SOCKS5. Other sections and `#!include` files are not imported. V2Ray / Xray imports accept full JSON configurations, individual outbounds, and configuration arrays for Shadowsocks, VMess, VLESS, and Trojan; URI subscriptions used by V2RayN and V2RayNG are also supported. Unsupported transports or protocol features are reported as warnings.
 
 ## Quick start
 
@@ -47,7 +49,7 @@ Extract the archive, open its directory, and run:
 # Windows PowerShell: .\onesocks.exe -config config.yaml
 ```
 
-Open **<http://127.0.0.1:8080>**, add a subscription, then click **连接** (Connect) on a node to copy its SOCKS5 link or curl command. The bundled config listens on `127.0.0.1:1080` for SOCKS5 and `127.0.0.1:8080` for the UI/API.
+Open **<http://127.0.0.1:8080>**, add a subscription, then open a node's **详情** (Details) drawer to copy its SOCKS5 link or curl command. The bundled config listens on `127.0.0.1:1080` for SOCKS5 and `127.0.0.1:8080` for the UI/API.
 
 ### Docker (Linux)
 
@@ -98,7 +100,7 @@ docker build --build-arg VERSION=dev -t onesocks:local .
 
 ## Connect through a node
 
-The Web UI provides connection details and copyable commands:
+The node table has per-node enable / disable switches, checkbox multi-select with a floating selection bar (enable, disable, probe the selection, clear it), sortable column headers, and resizable columns whose widths are remembered per browser. Clicking **详情** (Details) opens a maskless drawer beside the table with the SOCKS5 username, a one-line socks5 link and curl command to copy, inline probes, and prev / next navigation (arrow keys walk the currently filtered list).
 
 ![OneSocks connection drawer with SOCKS5 username and curl command](.github/assets/connection.png)
 
@@ -135,6 +137,10 @@ data_dir: data
 socks_password: ""
 api_token: ""
 probe_concurrency: 16
+probe_latency_timeout: 5s
+probe_ip_timeout: 15s
+probe_latency_url: ""
+probe_ip_url: ""
 outbound_interface: ""
 node_ip_preference: auto
 ```
@@ -147,6 +153,10 @@ node_ip_preference: auto
 | `socks_password` | empty | Shared SOCKS5 password; empty accepts any nonempty password |
 | `api_token` | empty | API Bearer token; empty disables API authentication |
 | `probe_concurrency` | `16` | Positive integer; shared limit across individual and batch probes |
+| `probe_latency_timeout` | `5s` | Per-node time limit for one HTTP latency probe |
+| `probe_ip_timeout` | `15s` | Per-node time limit for one IP check |
+| `probe_latency_url` | Cloudflare `generate_204` | Target URL for latency probes; empty uses `https://cp.cloudflare.com/generate_204` |
+| `probe_ip_url` | iplogs check endpoint | Target URL for IP checks; empty uses `https://iplogs.com/v1/check` |
 | `outbound_interface` | empty | Bind outbound connections to an interface; empty uses system routing |
 | `node_ip_preference` | `auto` | Proxy server address preference: `auto`, `ipv4`, or `ipv6` |
 
@@ -164,13 +174,13 @@ Set `node_ip_preference: ipv4` or `ipv6` to prefer that address family when conn
 
 ## Probes and exports
 
-**HTTP latency** sends HEAD requests through the selected node to Cloudflare, preferring the second request over a reused connection. **IP checks** query [iplogs](https://iplogs.com/) through the node for exit IP, location, network details, and risk evidence. Risk scores range from 0 to 1; higher values indicate stronger evidence of proxy use.
+**HTTP latency** sends HEAD requests through the selected node to the latency probe URL (Cloudflare `generate_204` by default), preferring the second request over a reused connection. **IP checks** query the configured IP service ([iplogs](https://iplogs.com/) by default) through the node for exit IP, location, network details, and risk evidence. Risk scores range from 0 to 1; higher values indicate stronger evidence of proxy use. Both targets and their per-node time limits (5 seconds for latency, 15 seconds for IP checks) are configurable through the settings above.
 
 These are diagnostic checks, **not upload/download speed tests**. They use TCP and do not establish UDP availability.
 
 Batch probes and exports apply to **all filtered nodes**, including other pages. The shared concurrency limit defaults to 16; excess work waits in a cancellable queue. Results arrive as each node finishes, and a failed node does not stop the rest. Closing the batch request cancels its running and queued work. Results are saved to SQLite keyed by node identity and persist across subscription updates: changing a node's outbound configuration does not clear its previous results, so numbers may reflect the configuration in effect when the probe ran. Removing a node from its subscription deletes its stored results.
 
-Use **补测 IP** to check only untested nodes and previous IP-check failures within the current filters. Its count includes other pages. Nodes with successful saved IP results are skipped, so adding a subscription does not require checking every node again.
+A batch check skips nodes that already have a successful saved result of the same kind within the current filters, so adding a subscription does not require re-checking every node; selected nodes are always probed again.
 
 ## HTTP API
 
@@ -180,6 +190,7 @@ Requests and responses use JSON; list responses contain `items`. Batch probes re
 | --- | --- | --- |
 | GET | `/api/subscriptions` | List subscriptions and refresh status |
 | POST | `/api/subscriptions` | Add and immediately fetch a subscription |
+| POST | `/api/subscriptions/import` | Store pasted content as a manual subscription |
 | PATCH | `/api/subscriptions/{id}` | Update name, URL, or refresh interval |
 | POST | `/api/subscriptions/{id}/refresh` | Refresh a subscription |
 | DELETE | `/api/subscriptions/{id}` | Delete a subscription and its nodes |
@@ -190,6 +201,7 @@ Requests and responses use JSON; list responses contain `items`. Batch probes re
 | POST | `/api/nodes/{id}/latency` | Probe HTTP latency |
 | POST | `/api/nodes/{id}/ip-check` | Probe exit IP and risk |
 | POST | `/api/nodes/probe` | Stream batch probe results |
+| POST | `/api/warp/register` | Register WARP identities into the pool subscription |
 | GET | `/api/status` | Version, readiness, uptime, and counts |
 | GET | `/api/config` | Current service configuration |
 
@@ -199,11 +211,13 @@ curl -N -X POST http://127.0.0.1:8080/api/nodes/probe \
   -d '{"ids":["NODE_ID"],"kind":"latency"}'
 ```
 
-`kind` is `latency` or `ip-check`. Each line contains `id` and either `node` or `error`; probe failures can also appear in `node.latency.error` or `node.ip_check.error`. Latency probes have a 5-second limit, IP probes 40 seconds, and each stream write 30 seconds. Batch streams are exempt from the normal 3-minute API deadline.
+`kind` is `latency` or `ip-check`. Each line contains `id` and either `node` or `error`; probe failures can also appear in `node.latency.error` or `node.ip_check.error`. Latency probes have a 5-second limit and IP probes 15 seconds by default (`probe_latency_timeout`, `probe_ip_timeout`), and each stream write 30 seconds. Batch streams are exempt from the normal 3-minute API deadline.
 
-Batch endpoints ignore unknown or blank IDs instead of failing. Every node item carries `enabled`. `POST /api/nodes/enabled` stores a per-node flag that survives subscription refreshes: disabled nodes stay listed with `"enabled": false`, but stop resolving new SOCKS sessions while sessions that already hold a lease keep running; re-enabling rebuilds the runtime. `POST /api/subscriptions/refresh` refreshes each subscription sequentially, reports failures as `"id: message"` entries in `errors` (omitted when nothing failed), and returns each affected subscription in the same shape as the subscription list. `POST /api/subscriptions/delete` returns the number of removed subscriptions.
+Batch endpoints ignore unknown or blank IDs instead of failing and take a `{"ids":[…]}` body. Every node item carries `enabled`. `POST /api/nodes/enabled` also requires `"enabled": true|false` and returns `{"updated":N}`; it stores a per-node flag that survives subscription refreshes: disabled nodes stay listed with `"enabled": false`, but stop resolving new SOCKS sessions while sessions that already hold a lease keep running; re-enabling rebuilds the runtime.
 
-Subscriptions refresh every 6 hours unless configured otherwise. URL fragments are removed before storage and fetching. Failed refreshes preserve the last successful nodes. Restarting restores saved nodes and probe results without forcing a subscription refresh. Scheduled refreshes continue from each subscription's saved last attempt time; overdue subscriptions refresh on the next scheduler tick. Manual refresh remains available.
+`POST /api/subscriptions/import` takes `{"name":"…","content":"…"}` and answers `201` with the same shape as subscription creation (`subscription`, `generation`, `warnings`); content that parses to zero nodes returns `400` with the parser diagnostics and creates nothing. `POST /api/subscriptions/refresh` refreshes each subscription sequentially and returns `{"subscriptions":[…],"errors":[…],"warnings":[…]}`: each item matches the subscription list, failures are collected as `"id: message"` entries in `errors`, and `errors` / `warnings` are omitted when empty (manual imports report their no-op in `warnings`). `POST /api/subscriptions/delete` returns `{"deleted":N}`. `POST /api/warp/register` takes `{"count":1–50,"name":"WARP"}` and returns the same shape as subscription creation.
+
+Subscriptions refresh every 6 hours unless configured otherwise; manual imports have no fetch source and never schedule a refresh. URL fragments are removed before storage and fetching. Failed refreshes preserve the last successful nodes. Restarting restores saved nodes and probe results without forcing a subscription refresh. Scheduled refreshes continue from each subscription's saved last attempt time; overdue subscriptions refresh on the next scheduler tick. Manual refresh remains available.
 
 Subscription requests identify as `OneSocks/<version>`. If a provider returns HTTP 403, OneSocks retries once with `User-Agent: sing-box`, within the same fetch timeout, for providers that require a recognized proxy client.
 
@@ -237,11 +251,15 @@ UDP associations and destination connections expire after 2 minutes of inactivit
 make test
 make race
 go vet -tags with_utls,with_gvisor ./...
+make fuzz
+make lint
 make build VERSION=v0.2.0
 bash scripts/package.sh v0.2.0 linux amd64
 ```
 
-Builds use `with_utls,with_gvisor` for uTLS, Reality and the WireGuard netstack. The web UI is a React 19 + Vite app in `frontend/`, built to `internal/webui/dist/` and embedded with `go:embed`; `make ui` (run automatically by `make build`/`make test`/`make run`) rebuilds it, and `go build` fails if the build output is missing.
+Builds use `with_utls,with_gvisor` for uTLS, Reality and the WireGuard netstack. `make fuzz` smoke-runs the parser fuzz targets for 45 and 30 seconds; `make lint` runs [golangci-lint](https://golangci-lint.run) (install it separately; config lives in `.golangci.yml`). The web UI is a React 19 + TypeScript app built with Vite and Ant Design, with state managed by zustand, light and dark themes, and a persisted Simplified Chinese / English switch (dictionaries in `frontend/src/i18n/`, store slices in `frontend/src/store/`). It lives in `frontend/`, is built to `internal/webui/dist/` and embedded with `go:embed`; `make ui` (run automatically by `make build`/`make test`/`make run`) rebuilds it, and `go build` fails if the build output is missing.
+
+Pushes to `main` and pull requests run a [test workflow](https://github.com/wangsendi/onesocks/blob/main/.github/workflows/test.yml) that executes the tag-gated `with_utls` / `with_gvisor` tests plus an untagged full run. Dependabot keeps Go modules, frontend npm dependencies, and GitHub Actions up to date with weekly update PRs.
 
 ### Web UI development
 
