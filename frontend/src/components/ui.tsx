@@ -27,7 +27,7 @@ export const SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH = "calc(100vh - 344px)";
 export const NODES_TABLE_SCROLL_X = 1176;
 export const SUBSCRIPTIONS_TABLE_SCROLL_X = 1176;
 
-type MetricTone = "success" | "warning" | "danger" | "secondary";
+export type MetricTone = "success" | "warning" | "danger" | "secondary";
 
 // Section wrapper: fills the viewport height under the fixed header and carries
 // the accessible name used by the skip link.
@@ -124,7 +124,7 @@ export function ResizableTitle(props: ResizableTitleProps) {
 }
 
 // Latency / score metric for one node, shared by the table cells and the detail
-// modal header. Tone follows the probe verdict; `title` keeps error details
+// drawer header and summary strip. Tone follows the probe verdict; `title` keeps error details
 // reachable on hover without wrapping the cell. An optional label renders the
 // metric as a compact "label value" pair.
 export function NodeMetricCell({ state, node, kind, label }: { state: StoreState; node: NodeInfo; kind: ProbeKind; label?: string }) {
@@ -156,9 +156,10 @@ export function NodeMetricCell({ state, node, kind, label }: { state: StoreState
   );
 }
 
-// Colored verdict text for latency / score / status cells. `title` keeps error
-// details reachable on hover without wrapping the cell.
-function MetricText({ tone, title, children }: { tone?: MetricTone; title?: string; children: ReactNode }) {
+// Colored verdict text for latency / score / status cells, shared by the table,
+// the detail drawer and the strip cells. `title` keeps error details reachable
+// on hover without wrapping the cell.
+export function MetricText({ tone, title, children }: { tone?: MetricTone; title?: string; children: ReactNode }) {
   return (
     <span title={title} style={{ whiteSpace: "nowrap" }}>
       <Typography.Text type={tone}>{children}</Typography.Text>

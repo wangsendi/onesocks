@@ -80,6 +80,9 @@ export interface NodeInfo {
   name: string;
   protocol: string;
   subscription_id: string;
+  // Backend contract: /api/nodes carries a runtime health label per node.
+  // Optional so an older feed keeps rendering; the drawer hides "unknown".
+  health?: string;
   // Backend contract: every /api/nodes item carries the enabled flag. The store
   // normalizes a missing flag to true so an older feed keeps nodes usable.
   enabled: boolean;

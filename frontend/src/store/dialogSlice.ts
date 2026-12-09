@@ -10,7 +10,6 @@ import type { DialogState, MutateArgs, SliceGet, SliceSet } from "./types";
 export function createDialogSlice(set: SliceSet, get: SliceGet): DialogState {
   return {
     detailID: "",
-    detailPage: "connection",
     format: "link",
     socksAddress: "",
     socksPassword: "",
@@ -25,28 +24,16 @@ export function createDialogSlice(set: SliceSet, get: SliceGet): DialogState {
     importFormError: "",
     pendingRefresh: null,
 
-    openDetail(id, page) {
-      set({ detailID: id, detailPage: page });
+    openDetail(id) {
+      set({ detailID: id });
     },
 
     closeDetail() {
       set({ detailID: "" });
     },
 
-    setDetailPage(page) {
-      set({ detailPage: page });
-    },
-
     setFormat(format) {
       set({ format });
-    },
-
-    setSocksAddress(value) {
-      set({ socksAddress: value });
-    },
-
-    setSocksPassword(value) {
-      set({ socksPassword: value });
     },
 
     openSubscriptionForm(subscription = null) {

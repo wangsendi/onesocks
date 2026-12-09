@@ -9,7 +9,6 @@ import type { Lang } from "../i18n";
 type View = "boot" | "login" | "app";
 export type PageName = "nodes" | "subscriptions";
 export type DialogName = "subscription" | "delete" | "warp" | "import";
-export type DetailPage = "connection" | "diagnostics";
 
 export interface Filters {
   search: string;
@@ -136,8 +135,10 @@ export interface SelectionState {
 // dialogSlice: the node detail panel, the modal forms and their errors, and
 // the shared mutate pipeline every submit action funnels through.
 export interface DialogState {
+  // The open node of the maskless detail drawer ("" when closed), plus the
+  // read-only connection values the drawer and the node export share. They are
+  // seeded from the config and not editable in the UI.
   detailID: string;
-  detailPage: DetailPage;
   format: "link" | "curl";
   socksAddress: string;
   socksPassword: string;
@@ -151,12 +152,9 @@ export interface DialogState {
   deleteFormError: string;
   importFormError: string;
   pendingRefresh: string | null;
-  openDetail(id: string, page: DetailPage): void;
+  openDetail(id: string): void;
   closeDetail(): void;
-  setDetailPage(page: DetailPage): void;
   setFormat(format: "link" | "curl"): void;
-  setSocksAddress(value: string): void;
-  setSocksPassword(value: string): void;
   openSubscriptionForm(subscription?: SubscriptionInfo | null): void;
   openDeleteForm(subscription: SubscriptionInfo): void;
   openWarpForm(): void;

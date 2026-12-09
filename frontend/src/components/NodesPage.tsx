@@ -152,10 +152,10 @@ export default function NodesPage() {
       key: "actions",
       width: columnWidths.actions ?? 90,
       align: "right",
-      // Connect and Details opened the same dialog on different tabs; one
-      // entry point is enough, the tabs live inside.
+      // The detail drawer is maskless, so opening it here keeps the table
+      // clickable and a click on another row just swaps the drawer content.
       render: (_, node) => (
-        <Button size="small" onClick={() => useStore.getState().openDetail(node.id, "connection")}>
+        <Button size="small" onClick={() => useStore.getState().openDetail(node.id)}>
           {t("action.details")}
         </Button>
       ),

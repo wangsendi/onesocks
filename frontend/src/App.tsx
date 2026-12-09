@@ -1,7 +1,7 @@
 import { theme } from "antd";
 import { useEffect } from "react";
 import BootPanel from "./components/BootPanel";
-import ConnectionModal from "./components/ConnectionModal";
+import NodeDetailDrawer from "./components/NodeDetailDrawer";
 import DeleteModal from "./components/DeleteModal";
 import ImportModal from "./components/ImportModal";
 import LoginPanel from "./components/LoginPanel";
@@ -40,7 +40,7 @@ export default function Root() {
       <DeleteModal />
       <WarpModal />
       <ImportModal />
-      <ConnectionModal />
+      <NodeDetailDrawer />
     </>
   );
 }
