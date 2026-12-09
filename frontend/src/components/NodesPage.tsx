@@ -34,7 +34,7 @@ function probeStatusOptions() {
 
 const NODE_WIDTHS_KEY = "onesocks.nodeColumnWidths";
 const DEFAULT_NODE_COLUMN_WIDTHS: Record<string, number> = {
-  node: 240, protocol: 120, subscription: 170, ip: 150, region: 170, latency: 110, score: 110, actions: 90,
+  node: 210, protocol: 116, subscription: 140, ip: 144, region: 144, latency: 104, score: 104, actions: 88, enabled: 116,
 };
 
 export default function NodesPage() {
@@ -152,7 +152,7 @@ export default function NodesPage() {
     {
       title: t("col.enabled"),
       key: "enabled",
-      width: 84,
+      width: columnWidths.enabled ?? 116,
       align: "center",
       render: (_, node) => (
         <Tooltip title={t("node.enableTooltip")}>
@@ -279,10 +279,10 @@ export default function NodesPage() {
           <Button size="small" loading={pendingEnable === "disable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(false)}>
             {t("batch.disable")}
           </Button>
-          <Button size="small" ghost disabled={probeLocked || state.busy} onClick={() => void probeIds("latency", selected)}>
+          <Button size="small" disabled={probeLocked || state.busy} onClick={() => void probeIds("latency", selected)}>
             {t("probe.selectedLatency", { count: selected.length })}
           </Button>
-          <Button size="small" ghost disabled={probeLocked || state.busy} onClick={() => void probeIds("ip-check", selected)}>
+          <Button size="small" disabled={probeLocked || state.busy} onClick={() => void probeIds("ip-check", selected)}>
             {t("probe.selectedIP", { count: selected.length })}
           </Button>
           <Button size="small" type="text" disabled={pendingEnable !== null} onClick={() => useStore.getState().clearNodeSelection()}>
@@ -323,7 +323,7 @@ export default function NodesPage() {
             const next = order && (key === "latency" || key === "score") ? `${key}-${order}` : key === "node" && order === "asc" ? "name" : "";
             if (next !== useStore.getState().filters.sort) useStore.getState().setFilter("sort", next);
           }}
-          scroll={{ x: Object.values(columnWidths).reduce((sum, w) => sum + w, 0), y: selected.length ? NODES_TABLE_SCROLL_Y_BATCH : NODES_TABLE_SCROLL_Y }}
+          scroll={{ x: (resizableColumns ?? []).reduce((sum, c) => sum + (typeof c.width === "number" ? c.width : 0), 32), y: selected.length ? NODES_TABLE_SCROLL_Y_BATCH : NODES_TABLE_SCROLL_Y }}
           rowSelection={{
             // Selection lives in the store and is keyed by node id, so it
             // survives pagination, filters and page switches; rows that leave
