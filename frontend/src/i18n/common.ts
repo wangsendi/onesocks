@@ -17,10 +17,6 @@ export const commonZh = {
   "action.switchLang": "切换语言",
   "action.logout": "退出",
 
-  "duration.underMinute": "不到 1 分钟",
-  "duration.minutes": "{m} 分钟",
-  "duration.hoursMinutes": "{h} 小时 {m} 分钟",
-  "duration.daysHours": "{d} 天 {h} 小时",
   "time.neverUpdated": "尚未更新",
 
   "search.placeholder": "搜索节点、IP 或地区",
@@ -68,10 +64,6 @@ export const commonEn: Record<keyof typeof commonZh, string> = {
   "action.switchLang": "Switch language",
   "action.logout": "Log out",
 
-  "duration.underMinute": "less than a minute",
-  "duration.minutes": "{m} min",
-  "duration.hoursMinutes": "{h} h {m} min",
-  "duration.daysHours": "{d} d {h} h",
   "time.neverUpdated": "Not updated yet",
 
   "search.placeholder": "Search nodes, IPs or regions",

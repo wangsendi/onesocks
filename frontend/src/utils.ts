@@ -10,14 +10,6 @@ export function formatUptime(seconds: number): string {
   return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 }
 
-export function duration(seconds: number): string {
-  const minutes = Math.floor(Math.max(0, seconds) / 60);
-  if (minutes < 1) return t("duration.underMinute");
-  if (minutes < 60) return t("duration.minutes", { m: minutes });
-  if (minutes < 1440) return t("duration.hoursMinutes", { h: Math.floor(minutes / 60), m: minutes % 60 });
-  return t("duration.daysHours", { d: Math.floor(minutes / 1440), h: Math.floor((minutes % 1440) / 60) });
-}
-
 export function dateTime(value?: string | null): string {
   if (!value) return t("time.neverUpdated");
   return new Date(value).toLocaleString(intlLocale(), { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
