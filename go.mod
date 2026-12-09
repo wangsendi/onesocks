@@ -1,10 +1,10 @@
 module onesocks
 
-go 1.25.5
+go 1.26.0
 
 require (
 	github.com/gin-gonic/gin v1.12.0
-	github.com/quic-go/quic-go v0.59.0
+	github.com/quic-go/quic-go v0.66.0
 	github.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf
 	github.com/sagernet/sing-box v1.14.4
 	github.com/things-go/go-socks5 v0.1.4
