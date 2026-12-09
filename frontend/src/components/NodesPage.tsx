@@ -3,11 +3,11 @@ import { Badge, Button, Dropdown, Empty, Flex, Input, InputNumber, Popover, Sele
 import type { TableProps } from "antd";
 import { useState, type SyntheticEvent } from "react";
 import { theme } from "antd";
-import { countryOptions, exportNodes, extraFilterKeys, filterOptions, filteredNodes, sortOptions } from "../nodes";
+import { countryOptions, exportNodes, extraFilterKeys, filterOptions, filteredNodes } from "../nodes";
 import { probeFiltered, probeIds } from "../probes";
 import { useStore } from "../store";
 import type { NodeInfo } from "../types";
-import { countryName, ipReport, nodeName, sourceName } from "../utils";
+import { countryName, ipReport, nodeLatency, nodeName, nodeScore, sourceName } from "../utils";
 import {
   BatchBar,
   LabeledField,
@@ -76,11 +76,14 @@ export default function NodesPage() {
   };
 
   const oneLine = { minWidth: 0, whiteSpace: "nowrap" as const };
+  const byName = (a: NodeInfo, b: NodeInfo) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }) || a.id.localeCompare(b.id);
   const columns: TableProps<NodeInfo>["columns"] = [
     {
       title: t("col.node"),
       key: "node",
       width: columnWidths.node ?? 240,
+      sorter: byName,
+      sortOrder: filters.sort === "name" ? "ascend" : null,
       ellipsis: true,
       render: (_, node) => (
         <Typography.Text strong type={node.enabled ? undefined : "secondary"} ellipsis={{ tooltip: nodeName(state, node) }} style={oneLine}>
@@ -126,8 +129,26 @@ export default function NodesPage() {
         );
       },
     },
-    { title: t("col.latency"), key: "latency", width: columnWidths.latency ?? 110, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="latency" /> },
-    { title: t("col.score"), key: "score", width: columnWidths.score ?? 110, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="ip-check" /> },
+    {
+      title: t("col.latency"),
+      key: "latency",
+      width: columnWidths.latency ?? 110,
+      align: "right",
+      ellipsis: true,
+      sorter: (a, b) => (nodeLatency(a) ?? Infinity) - (nodeLatency(b) ?? Infinity),
+      sortOrder: filters.sort === "latency-asc" ? "ascend" : filters.sort === "latency-desc" ? "descend" : null,
+      render: (_, node) => <NodeMetricCell state={state} node={node} kind="latency" />,
+    },
+    {
+      title: t("col.score"),
+      key: "score",
+      width: columnWidths.score ?? 110,
+      align: "right",
+      ellipsis: true,
+      sorter: (a, b) => (nodeScore(a) ?? Infinity) - (nodeScore(b) ?? Infinity),
+      sortOrder: filters.sort === "score-asc" ? "ascend" : filters.sort === "score-desc" ? "descend" : null,
+      render: (_, node) => <NodeMetricCell state={state} node={node} kind="ip-check" />,
+    },
     {
       title: t("col.enabled"),
       key: "enabled",
@@ -228,13 +249,6 @@ export default function NodesPage() {
             {advanced > 0 && <Badge count={advanced} color={token.colorPrimary} style={{ marginInlineStart: 8 }} />}
           </Button>
         </Popover>
-        <Select
-          style={{ width: 140 }}
-          aria-label={t("sort.aria")}
-          value={filters.sort}
-          options={sortOptions()}
-          onChange={(value) => useStore.getState().setFilter("sort", value)}
-        />
         <Button type="text" disabled={!anyFilter} onClick={() => useStore.getState().resetFilters()}>
           {t("action.reset")}
         </Button>
@@ -302,6 +316,13 @@ export default function NodesPage() {
           rowKey="id"
           tableLayout="fixed"
           components={{ header: { cell: ResizableTitle } }}
+          onChange={(_pagination, _filters, sorter) => {
+            const active = Array.isArray(sorter) ? sorter[0] : sorter;
+            const key = String(active.field && (active.field as { key?: string }).key || "");
+            const order = active.order === "ascend" ? "asc" : active.order === "descend" ? "desc" : "";
+            const next = order && (key === "latency" || key === "score") ? `${key}-${order}` : key === "node" && order === "asc" ? "name" : "";
+            if (next !== useStore.getState().filters.sort) useStore.getState().setFilter("sort", next);
+          }}
           scroll={{ x: Object.values(columnWidths).reduce((sum, w) => sum + w, 0), y: selected.length ? NODES_TABLE_SCROLL_Y_BATCH : NODES_TABLE_SCROLL_Y }}
           rowSelection={{
             // Selection lives in the store and is keyed by node id, so it

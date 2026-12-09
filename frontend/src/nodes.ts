@@ -142,16 +142,5 @@ export async function exportNodes(format: "csv" | "txt" | "json") {
   }
 }
 
-// Labels resolve at call time so a language switch re-renders with new copy.
-export function sortOptions(): SelectOption[] {
-  return [
-    { value: "", label: t("sort.default") },
-    { value: "name", label: t("sort.name") },
-    { value: "latency-asc", label: t("sort.latencyAsc") },
-    { value: "latency-desc", label: t("sort.latencyDesc") },
-    { value: "score-asc", label: t("sort.scoreAsc") },
-    { value: "score-desc", label: t("sort.scoreDesc") },
-  ];
-}
 
 export const extraFilterKeys: (keyof Filters)[] = ["protocol", "country", "latencyStatus", "ipStatus", "latencyMax", "scoreMax"];

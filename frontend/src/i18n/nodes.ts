@@ -19,13 +19,6 @@ export const nodesZh = {
   "probeStatus.failed": "失败",
   "probeStatus.untested": "未检测",
 
-  "sort.aria": "节点排序",
-  "sort.default": "默认排序",
-  "sort.name": "名称排序",
-  "sort.latencyAsc": "延迟从低到高",
-  "sort.latencyDesc": "延迟从高到低",
-  "sort.scoreAsc": "评分从低到高",
-  "sort.scoreDesc": "评分从高到低",
 
   "export.button": "导出（{count}）",
   "export.csv": "CSV 表格",
@@ -171,13 +164,6 @@ export const nodesEn: Record<keyof typeof nodesZh, string> = {
   "probeStatus.failed": "Failed",
   "probeStatus.untested": "Untested",
 
-  "sort.aria": "Node sort",
-  "sort.default": "Default order",
-  "sort.name": "By name",
-  "sort.latencyAsc": "Latency, low to high",
-  "sort.latencyDesc": "Latency, high to low",
-  "sort.scoreAsc": "Score, low to high",
-  "sort.scoreDesc": "Score, high to low",
 
   "export.button": "Export ({count})",
   "export.csv": "CSV sheet",

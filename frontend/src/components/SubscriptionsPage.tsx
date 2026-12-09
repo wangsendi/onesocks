@@ -107,7 +107,7 @@ export default function SubscriptionsPage() {
         );
       },
     },
-    { title: t("sub.col.count"), key: "count", width: 64, align: "right", ellipsis: true, render: (_, subscription) => subscription.node_count },
+    { title: t("sub.col.count"), key: "count", width: 64, align: "right", ellipsis: true, sorter: (a, b) => a.node_count - b.node_count, render: (_, subscription) => subscription.node_count },
     {
       title: t("sub.col.traffic"),
       key: "traffic",
