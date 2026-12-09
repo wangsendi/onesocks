@@ -1,0 +1,71 @@
+// Modal messages: import, subscription form, delete and WARP dialogs.
+
+export const modalsZh = {
+  "import.button": "导入",
+  "import.title": "导入节点",
+  "import.namePlaceholder": "手动导入",
+  "import.content": "节点内容",
+  "import.contentRequired": "请粘贴要导入的节点内容",
+  "import.contentExtra": "支持节点链接、host:port:user:pass 代理列表、Clash / Mihomo、sing-box、Surge 配置与 base64 文本，自动识别格式。",
+  "import.placeholder": "粘贴节点链接或代理列表……",
+  "import.ok": "解析并导入",
+
+  "subForm.addTitle": "添加订阅",
+  "subForm.editTitle": "编辑订阅",
+  "subForm.save": "保存修改",
+  "subForm.add": "添加并拉取",
+  "subForm.url": "订阅链接",
+  "subForm.urlRequired": "请输入订阅链接",
+  "subForm.urlExtra": "支持 Clash / Mihomo、sing-box 和节点链接订阅，自动识别格式。",
+  "subForm.name": "订阅名称（可选）",
+  "subForm.namePlaceholderEdit": "订阅名称",
+  "subForm.namePlaceholderAdd": "自动命名",
+  "subForm.advanced": "更新设置",
+  "subForm.interval": "自动更新间隔",
+  "subForm.intervalExtra": "0 表示不自动更新，只能手动刷新。",
+
+  "delete.title": "删除订阅",
+  "delete.ok": "删除订阅",
+  "delete.confirm": "确定删除「{name}」？",
+
+  "warp.title": "注册 WARP 节点",
+  "warp.ok": "注册并导入",
+  "warp.count": "注册数量",
+  "warp.countRequired": "请输入注册数量",
+  "warp.help": "通过 Cloudflare 公开注册接口批量创建 WARP 身份，自动并入「WARP」订阅；已有节点会保留并顺延编号。",
+} as const;
+
+export const modalsEn: Record<keyof typeof modalsZh, string> = {
+  "import.button": "Import",
+  "import.title": "Import nodes",
+  "import.namePlaceholder": "Manual import",
+  "import.content": "Node content",
+  "import.contentRequired": "Paste the content to import",
+  "import.contentExtra": "Node links, host:port:user:pass proxy lists, Clash / Mihomo, sing-box, Surge profiles and base64 text are all detected automatically.",
+  "import.placeholder": "Paste node links or a proxy list…",
+  "import.ok": "Parse and import",
+
+  "subForm.addTitle": "Add subscription",
+  "subForm.editTitle": "Edit subscription",
+  "subForm.save": "Save changes",
+  "subForm.add": "Add and fetch",
+  "subForm.url": "Subscription URL",
+  "subForm.urlRequired": "Enter a subscription URL",
+  "subForm.urlExtra": "Supports Clash / Mihomo, sing-box and node links; the format is detected automatically.",
+  "subForm.name": "Name (optional)",
+  "subForm.namePlaceholderEdit": "Subscription name",
+  "subForm.namePlaceholderAdd": "Auto-named",
+  "subForm.advanced": "Update settings",
+  "subForm.interval": "Auto-refresh interval",
+  "subForm.intervalExtra": "0 disables auto-refresh; the subscription is refreshed manually only.",
+
+  "delete.title": "Delete subscription",
+  "delete.ok": "Delete subscription",
+  "delete.confirm": "Delete “{name}”?",
+
+  "warp.title": "Register WARP nodes",
+  "warp.ok": "Register and import",
+  "warp.count": "Count to register",
+  "warp.countRequired": "Enter a count to register",
+  "warp.help": "Creates WARP identities in bulk through the public Cloudflare API and imports them into the “WARP” subscription; existing nodes are kept and numbering continues.",
+};

@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"onesocks/internal/domain"
 )
 
 type v2rayOutbound struct {
@@ -140,7 +138,7 @@ func decodeV2Ray(raw []byte, target any) error {
 	return nil
 }
 
-func v2rayNodes(raw json.RawMessage) ([]domain.NodeSpec, []string, error) {
+func v2rayNodes(raw json.RawMessage) ([]NodeSpec, []string, error) {
 	var outbound v2rayOutbound
 	if err := decodeV2Ray(raw, &outbound); err != nil {
 		return nil, nil, err
@@ -187,7 +185,7 @@ func v2rayNodes(raw json.RawMessage) ([]domain.NodeSpec, []string, error) {
 	} else if len(settings.VNext) > 0 {
 		return nil, nil, errors.New("V2Ray Trojan/Shadowsocks settings require servers")
 	}
-	var nodes []domain.NodeSpec
+	var nodes []NodeSpec
 	var warnings []string
 	for i, rawServer := range servers {
 		var server v2rayServer

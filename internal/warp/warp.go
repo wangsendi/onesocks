@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"onesocks/internal/domain"
+	"onesocks/internal/parser"
 )
 
 // DefaultAPIURL is the public device-enrollment endpoint.
@@ -173,7 +173,7 @@ func PoolConf(identities []Identity) string {
 
 // IdentitiesFromSpecs recovers registered identities from stored wireguard
 // node specs so a pool can be extended without the original profile text.
-func IdentitiesFromSpecs(specs []domain.NodeSpec) ([]Identity, error) {
+func IdentitiesFromSpecs(specs []parser.NodeSpec) ([]Identity, error) {
 	var identities []Identity
 	for _, spec := range specs {
 		var obj struct {

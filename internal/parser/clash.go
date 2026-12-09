@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"onesocks/internal/domain"
-
 	"gopkg.in/yaml.v3"
 )
 
@@ -133,8 +131,8 @@ type clashProxy struct {
 	Extra             map[string]yaml.Node `yaml:",inline"`
 }
 
-func parseClash(data []byte, _ []string) (domain.ParseResult, error) {
-	var result domain.ParseResult
+func parseClash(data []byte, _ []string) (ParseResult, error) {
+	var result ParseResult
 	var doc struct {
 		Proxies     []yaml.Node `yaml:"proxies"`
 		Fingerprint string      `yaml:"global-client-fingerprint"`
@@ -156,7 +154,7 @@ func parseClash(data []byte, _ []string) (domain.ParseResult, error) {
 	ignored := clashIgnored{}
 	for i, entry := range doc.Proxies {
 		var proxy clashProxy
-		var node domain.NodeSpec
+		var node NodeSpec
 		err := entry.Decode(&proxy)
 		if err != nil {
 			// YAML decoder errors can include passwords or the original source.
@@ -176,8 +174,8 @@ func parseClash(data []byte, _ []string) (domain.ParseResult, error) {
 	return finish(result)
 }
 
-func (p clashProxy) node(ignored clashIgnored) (domain.NodeSpec, error) {
-	var zero domain.NodeSpec
+func (p clashProxy) node(ignored clashIgnored) (NodeSpec, error) {
+	var zero NodeSpec
 	typ := p.Type
 	switch typ {
 	case "ss":

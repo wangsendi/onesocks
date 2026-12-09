@@ -15,6 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"onesocks/internal/domain"
+	"onesocks/internal/parser"
 )
 
 const Filename = "onesocks.db"
@@ -27,7 +28,7 @@ type Subscription struct {
 	Name            string
 	URL             string
 	RefreshInterval string
-	Nodes           []domain.NodeSpec
+	Nodes           []parser.NodeSpec
 	LastAttemptAt   *time.Time
 	LastSuccessAt   *time.Time
 	LastError       string
@@ -169,7 +170,7 @@ func (s *Store) Load(ctx context.Context) (State, error) {
 		}
 		if nodeName.Valid {
 			sub := &state.Subscriptions[len(state.Subscriptions)-1]
-			sub.Nodes = append(sub.Nodes, domain.NodeSpec{Name: nodeName.String, Outbound: outbound})
+			sub.Nodes = append(sub.Nodes, parser.NodeSpec{Name: nodeName.String, Outbound: outbound})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -203,7 +204,7 @@ func (s *Store) Put(ctx context.Context, generation uint64, sub Subscription) er
 	})
 }
 
-func putNodes(ctx context.Context, tx *sql.Tx, subscriptionID string, nodes []domain.NodeSpec) error {
+func putNodes(ctx context.Context, tx *sql.Tx, subscriptionID string, nodes []parser.NodeSpec) error {
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO nodes (id, subscription_id, name, outbound_json) VALUES (?, ?, ?, ?)
 		ON CONFLICT(subscription_id, name) DO UPDATE SET outbound_json = excluded.outbound_json`)
 	if err != nil {
@@ -213,7 +214,7 @@ func putNodes(ctx context.Context, tx *sql.Tx, subscriptionID string, nodes []do
 	// Probe results are keyed by node identity and intentionally survive
 	// outbound changes: providers rotate entry servers while exits stay put,
 	// and re-proving every node after each refresh is too costly.
-	kept := domain.UniqueNodes(nodes)
+	kept := parser.UniqueNodes(nodes)
 	for _, node := range kept {
 		if _, err := stmt.ExecContext(ctx, domain.NodeID(subscriptionID, node.Name), subscriptionID, node.Name, string(node.Outbound)); err != nil {
 			return err

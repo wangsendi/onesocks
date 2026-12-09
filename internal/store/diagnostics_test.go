@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"onesocks/internal/domain"
+	"onesocks/internal/parser"
 )
 
 func testDiagnostics() Diagnostics {
@@ -86,7 +87,7 @@ func TestSQLiteDiagnosticsPersistAcrossOutboundChangesAndDeletedNodes(t *testing
 	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
 		t.Fatalf("deleted node diagnostics write failed: %v", err)
 	}
-	sub.Nodes = append([]domain.NodeSpec{removed}, sub.Nodes...)
+	sub.Nodes = append([]parser.NodeSpec{removed}, sub.Nodes...)
 	if err := s.Put(ctx, 4, sub); err != nil {
 		t.Fatal(err)
 	}

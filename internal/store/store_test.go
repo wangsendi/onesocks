@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"onesocks/internal/domain"
+	"onesocks/internal/parser"
 )
 
 func TestSQLiteReopenPreservesSubscriptionsAndSettings(t *testing.T) {
@@ -161,7 +162,7 @@ func TestSQLiteNodeIDsAndLastNamedEntryWins(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t, filepath.Join(t.TempDir(), Filename))
 	first := testSubscription("s_first", "First")
-	first.Nodes = []domain.NodeSpec{
+	first.Nodes = []parser.NodeSpec{
 		{Name: "zeta", Outbound: json.RawMessage(`{"type":"direct"}`)},
 		{Name: "alpha", Outbound: json.RawMessage(`{"type":"socks","server":"old.example","server_port":1080}`)},
 		{Name: "alpha", Outbound: json.RawMessage(`{"type":"socks","server":"last.example","server_port":1080}`)},
@@ -169,9 +170,9 @@ func TestSQLiteNodeIDsAndLastNamedEntryWins(t *testing.T) {
 	if err := s.Put(ctx, 1, first); err != nil {
 		t.Fatal(err)
 	}
-	first.Nodes = []domain.NodeSpec{first.Nodes[2], first.Nodes[0]}
+	first.Nodes = []parser.NodeSpec{first.Nodes[2], first.Nodes[0]}
 	second := testSubscription("s_second", "Second")
-	second.Nodes = []domain.NodeSpec{first.Nodes[0]}
+	second.Nodes = []parser.NodeSpec{first.Nodes[0]}
 	if err := s.Put(ctx, 2, second); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +306,7 @@ func testSubscription(id, name string) Subscription {
 		ID: id, Name: name,
 		URL:             "https://subscriptions.example.test/" + id,
 		RefreshInterval: "1h",
-		Nodes: []domain.NodeSpec{
+		Nodes: []parser.NodeSpec{
 			{Name: "alias-one", Outbound: outbound},
 			{Name: "alias-two", Outbound: outbound},
 		},

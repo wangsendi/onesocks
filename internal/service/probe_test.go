@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"onesocks/internal/domain"
 	"onesocks/internal/engine"
+	"onesocks/internal/parser"
 )
 
 type probeEngine struct {
@@ -441,7 +441,7 @@ func TestInFlightProbeSurvivesEquivalentOutboundRefresh(t *testing.T) {
 		t.Fatal("probe did not enter controlled server")
 	}
 	state := m.current()
-	state.Subscriptions[0].Nodes = append([]domain.NodeSpec(nil), state.Subscriptions[0].Nodes...)
+	state.Subscriptions[0].Nodes = append([]parser.NodeSpec(nil), state.Subscriptions[0].Nodes...)
 	state.Subscriptions[0].Nodes[0].Outbound = json.RawMessage(` {"type":"shadowsocks", "server_port":1001, "server":"127.0.0.1", "password":"fixture-password", "method":"aes-128-gcm"} `)
 	if err := m.commit(context.Background(), state, subID); err != nil {
 		close(release)

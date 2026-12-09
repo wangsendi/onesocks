@@ -7,8 +7,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"onesocks/internal/domain"
 )
 
 func isSurge(line string) bool {
@@ -32,8 +30,8 @@ func isSurge(line string) bool {
 	return true
 }
 
-func parseSurge(_ []byte, lines []string) (domain.ParseResult, error) {
-	var result domain.ParseResult
+func parseSurge(_ []byte, lines []string) (ParseResult, error) {
+	var result ParseResult
 	section := "proxy" // Policy-list subscriptions may omit the section header.
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
@@ -51,7 +49,7 @@ func parseSurge(_ []byte, lines []string) (domain.ParseResult, error) {
 		if section != "proxy" {
 			continue
 		}
-		var node domain.NodeSpec
+		var node NodeSpec
 		if err == nil {
 			node, err = surgeNode(fields)
 		}
@@ -115,8 +113,8 @@ func (p surgeOptions) take(key string) string {
 	return value
 }
 
-func surgeNode(fields []string) (domain.NodeSpec, error) {
-	var zero domain.NodeSpec
+func surgeNode(fields []string) (NodeSpec, error) {
+	var zero NodeSpec
 	declaration, err := surgeFields(fields[0], '=')
 	if err != nil || len(declaration) != 2 {
 		return zero, errors.New("invalid Surge proxy declaration")

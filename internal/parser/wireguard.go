@@ -8,8 +8,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-
-	"onesocks/internal/domain"
 )
 
 // isWireGuardDocument matches the profile header case-insensitively, the way
@@ -25,12 +23,12 @@ func isWireGuardDocument(firstLine string) bool {
 // warp-1, warp-2, … (a single section keeps the plain "warp" name). The
 // extension keys "Reserved" and "ClientId" in [Interface] carry the WARP
 // reserved bytes; plain WARP peers usually reject handshakes without them.
-func parseWireGuardDoc(_ []byte, lines []string) (domain.ParseResult, error) {
+func parseWireGuardDoc(_ []byte, lines []string) (ParseResult, error) {
 	blocks := splitWireGuardSections(lines)
 	if len(blocks) == 0 {
-		return domain.ParseResult{}, errors.New("no [Interface] section found")
+		return ParseResult{}, errors.New("no [Interface] section found")
 	}
-	var result domain.ParseResult
+	var result ParseResult
 	for i, block := range blocks {
 		name := "warp"
 		if len(blocks) > 1 {
@@ -72,8 +70,8 @@ func splitWireGuardSections(lines []string) [][]string {
 	return blocks
 }
 
-func parseWireGuardProfile(lines []string, name string) (domain.ParseResult, error) {
-	var result domain.ParseResult
+func parseWireGuardProfile(lines []string, name string) (ParseResult, error) {
+	var result ParseResult
 	var section string
 	obj := map[string]any{"type": "wireguard"}
 	peer := map[string]any{}
@@ -167,7 +165,7 @@ func parseWireGuardProfile(lines []string, name string) (domain.ParseResult, err
 
 // appendWireGuardClientID decodes the "# client_id: <base64>" comment whose
 // last three bytes are the WARP reserved field.
-func appendWireGuardClientID(reserved []any, line string, index int, result *domain.ParseResult) []any {
+func appendWireGuardClientID(reserved []any, line string, index int, result *ParseResult) []any {
 	const marker = "client_id:"
 	comment := strings.TrimSpace(strings.TrimPrefix(line, "#"))
 	if len(comment) <= len(marker) || !strings.EqualFold(comment[:len(marker)], marker) {

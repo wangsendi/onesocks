@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
-	"onesocks/internal/domain"
 )
 
-func parseJSON(data []byte) (domain.ParseResult, error) {
-	var result domain.ParseResult
+func parseJSON(data []byte) (ParseResult, error) {
+	var result ParseResult
 	resolverReplacements := 0
 	var entries []json.RawMessage
 	if data[0] == '[' {
@@ -36,7 +34,7 @@ func parseJSON(data []byte) (domain.ParseResult, error) {
 	}
 	for i, entry := range entries {
 		var obj map[string]any
-		var n domain.NodeSpec
+		var n NodeSpec
 		err := json.Unmarshal(entry, &obj)
 		if err != nil {
 			err = errors.New("invalid outbound object")

@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"onesocks/internal/domain"
-
 	"github.com/sagernet/sing-box/transport/sip003"
 )
 
@@ -24,8 +22,8 @@ var supported = map[string]bool{"shadowsocks": true, "vless": true, "trojan": tr
 // provider proxy lists (host:port:user:pass), sing-box/V2Ray JSON, Clash YAML
 // and Surge profiles, optionally base64 encoded.
 // Diagnostics deliberately never include URI credentials or source documents.
-func Parse(data []byte) (domain.ParseResult, error) {
-	var result domain.ParseResult
+func Parse(data []byte) (ParseResult, error) {
+	var result ParseResult
 	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 	if len(data) == 0 {
 		return result, errors.New("subscription is empty")
@@ -45,7 +43,7 @@ func Parse(data []byte) (domain.ParseResult, error) {
 	lines := splitLines(data)
 	firstLine := firstSignificantLine(lines)
 	ignored := map[string]int{}
-	var docResult domain.ParseResult
+	var docResult ParseResult
 	var docErr error
 	fallback := false
 	// Documents that open with something other than a link stay in the
@@ -115,7 +113,7 @@ func firstSignificantLine(lines []string) string {
 var documentFormats = []struct {
 	name   string
 	claims func(firstLine string) bool
-	parse  func(data []byte, lines []string) (domain.ParseResult, error)
+	parse  func(data []byte, lines []string) (ParseResult, error)
 }{
 	{name: "wireguard", claims: isWireGuardDocument, parse: parseWireGuardDoc},
 	{name: "surge", claims: isSurge, parse: parseSurge},
@@ -127,13 +125,13 @@ var documentFormats = []struct {
 // URI entry. The fallback entry claims every line, so the loop always
 // matches; the tail degrades to the shared no-nodes error should the table
 // ever lose that fallback.
-func dispatchDocument(data []byte, lines []string, firstLine string) (domain.ParseResult, error) {
+func dispatchDocument(data []byte, lines []string, firstLine string) (ParseResult, error) {
 	for _, format := range documentFormats {
 		if format.claims(firstLine) {
 			return format.parse(data, lines)
 		}
 	}
-	return finish(domain.ParseResult{})
+	return finish(ParseResult{})
 }
 
 // looksLikeSubscription reports whether a candidate payload re-detects as one
@@ -196,14 +194,14 @@ func hasURIScheme(line string) bool {
 	return true
 }
 
-func finish(r domain.ParseResult) (domain.ParseResult, error) {
+func finish(r ParseResult) (ParseResult, error) {
 	if len(r.Nodes) == 0 {
 		return r, errors.New("subscription contains no supported valid nodes")
 	}
 	return r, nil
 }
 
-func appendNode(r *domain.ParseResult, n domain.NodeSpec, err error, index int) {
+func appendNode(r *ParseResult, n NodeSpec, err error, index int) {
 	if err != nil {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("entry %d: %s", index+1, err))
 		return
@@ -221,8 +219,8 @@ func decode64(s string) ([]byte, error) {
 	return nil, errors.New("invalid base64")
 }
 
-func makeNode(name string, obj map[string]any) (domain.NodeSpec, error) {
-	var zero domain.NodeSpec
+func makeNode(name string, obj map[string]any) (NodeSpec, error) {
+	var zero NodeSpec
 	typ := text(obj["type"])
 	if !supported[typ] {
 		return zero, errors.New("unsupported outbound protocol")
@@ -260,7 +258,7 @@ func makeNode(name string, obj map[string]any) (domain.NodeSpec, error) {
 	if err != nil {
 		return zero, errors.New("invalid outbound configuration")
 	}
-	return domain.NodeSpec{Name: name, Outbound: encoded}, nil
+	return NodeSpec{Name: name, Outbound: encoded}, nil
 }
 
 // A downloaded node may contain inline TLS material, but cannot direct the

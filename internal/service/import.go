@@ -57,7 +57,7 @@ func (m *Manager) ImportContent(ctx context.Context, name, content string) (doma
 		Name:            name,
 		URL:             manualURLPrefix + idHex,
 		RefreshInterval: "0",
-		Nodes:           domain.UniqueNodes(parsed.Nodes),
+		Nodes:           parser.UniqueNodes(parsed.Nodes),
 		LastAttemptAt:   &now,
 		LastSuccessAt:   &now,
 	}

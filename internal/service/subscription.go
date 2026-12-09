@@ -291,7 +291,7 @@ func (m *Manager) fetch(ctx context.Context, sub *store.Subscription) ([]string,
 		return nil, coded("parse_failed", message)
 	}
 	now := time.Now().UTC()
-	sub.Nodes = domain.UniqueNodes(result.Nodes)
+	sub.Nodes = parser.UniqueNodes(result.Nodes)
 	sub.LastAttemptAt = &now
 	sub.LastSuccessAt = &now
 	sub.LastError = ""

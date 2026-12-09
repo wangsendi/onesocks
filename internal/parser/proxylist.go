@@ -5,8 +5,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-
-	"onesocks/internal/domain"
 )
 
 // Provider panels commonly export proxy pools as host:port:user:pass lines.
@@ -18,8 +16,8 @@ func looksLikeProxyList(line string) bool {
 	return err == nil
 }
 
-func parseProxyListDoc(_ []byte, lines []string) (domain.ParseResult, error) {
-	var result domain.ParseResult
+func parseProxyListDoc(_ []byte, lines []string) (ParseResult, error) {
+	var result ParseResult
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if line == "" || isComment(line) {
@@ -36,17 +34,17 @@ func parseProxyListDoc(_ []byte, lines []string) (domain.ParseResult, error) {
 	return finish(result)
 }
 
-func proxyListEntry(line string) (domain.NodeSpec, error) {
+func proxyListEntry(line string) (NodeSpec, error) {
 	host, portText, credentials, ok := splitProxyEntry(line)
 	if !ok {
-		return domain.NodeSpec{}, errors.New("expected host:port:user:pass")
+		return NodeSpec{}, errors.New("expected host:port:user:pass")
 	}
 	if !validListHost(host) {
-		return domain.NodeSpec{}, errors.New("invalid server address")
+		return NodeSpec{}, errors.New("invalid server address")
 	}
 	port, ok := parsePort(portText)
 	if !ok {
-		return domain.NodeSpec{}, errors.New("invalid server port")
+		return NodeSpec{}, errors.New("invalid server port")
 	}
 	obj := map[string]any{"type": "http", "server": host, "server_port": port}
 	if credentials != "" {

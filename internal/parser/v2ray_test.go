@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"onesocks/internal/domain"
 	"onesocks/internal/engine"
 	"onesocks/internal/engine/singbox"
 )
@@ -57,7 +56,7 @@ func TestV2RayProtocolsAndTransportsBuild(t *testing.T) {
 				t.Fatalf("got %v; want %v", got, want)
 			}
 			raw, _ := json.Marshal(got)
-			assertV2RayBuilds(t, []domain.NodeSpec{{Name: name, Outbound: raw}})
+			assertV2RayBuilds(t, []NodeSpec{{Name: name, Outbound: raw}})
 		})
 	}
 }
@@ -201,7 +200,7 @@ func TestV2RayHTTPTransportsAndHeaderObfs(t *testing.T) {
 				t.Fatalf("transport %v; want %v", obj["transport"], want)
 			}
 			raw, _ := json.Marshal(obj)
-			assertV2RayBuilds(t, []domain.NodeSpec{{Name: name, Outbound: raw}})
+			assertV2RayBuilds(t, []NodeSpec{{Name: name, Outbound: raw}})
 		})
 	}
 }
@@ -225,7 +224,7 @@ func TestV2RayUnsupportedNetworksAreNamed(t *testing.T) {
 	}
 }
 
-func assertV2RayBuilds(t *testing.T, specs []domain.NodeSpec) {
+func assertV2RayBuilds(t *testing.T, specs []NodeSpec) {
 	t.Helper()
 	var nodes []engine.Node
 	for i, spec := range specs {
