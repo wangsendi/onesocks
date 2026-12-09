@@ -25,6 +25,7 @@ export const commonZh = {
   "action.reset": "重置",
 
   "copy.success": "{label}已复制。",
+  "copy.done": "{label} 已复制",
   "copy.failed": "复制失败",
   "label.username": "用户名",
   "label.socksLink": "SOCKS5 链接",
@@ -72,6 +73,7 @@ export const commonEn: Record<keyof typeof commonZh, string> = {
   "action.reset": "Reset",
 
   "copy.success": "{label} copied.",
+  "copy.done": "{label} copied",
   "copy.failed": "Copy failed",
   "label.username": "Username",
   "label.socksLink": "SOCKS5 link",

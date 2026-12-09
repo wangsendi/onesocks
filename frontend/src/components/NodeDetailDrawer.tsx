@@ -304,7 +304,7 @@ export default function NodeDetailDrawer() {
         <LabeledField label={t("detail.username")}>
           <Space.Compact block>
             <Input ref={usernameRef as never} value={node.username} readOnly spellCheck={false} style={{ fontFamily: "ui-monospace, monospace", fontSize: 12 }} />
-            <Button type="text" onClick={() => void copyText(node.username, t("label.username"), setHintState, usernameRef.current?.nativeElement)}>
+            <Button type="text" onClick={() => void copyText(node.username, t("label.username"), setHintState)}>
               {t("detail.copy")}
             </Button>
           </Space.Compact>
