@@ -270,7 +270,7 @@ func TestRunAppliesPerKindTimeouts(t *testing.T) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}}
-			latency, ipCheck, err := Run(context.Background(), runtime, "n_1", tc.kind, "http://fixture.test/target", DefaultTimeouts())
+			latency, ipCheck, err := Run(context.Background(), runtime, "n_1", tc.kind, "http://fixture.test/target", Timeouts{Latency: tc.want, IPCheck: tc.want})
 			if err != nil {
 				t.Fatal(err)
 			}
