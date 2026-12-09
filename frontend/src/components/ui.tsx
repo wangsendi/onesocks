@@ -144,6 +144,7 @@ export function ProtocolTag({ label }: { label: string }) {
         fontSize: 11,
         lineHeight: 1.6,
         flexShrink: 0,
+        whiteSpace: "nowrap",
       }}
     >
       {label}
