@@ -304,7 +304,7 @@ export default function NodeDetailDrawer() {
         <LabeledField label={t("detail.username")}>
           <Space.Compact block>
             <Input ref={usernameRef as never} value={node.username} readOnly spellCheck={false} style={{ fontFamily: "ui-monospace, monospace", fontSize: 12 }} />
-            <Button type="text" onClick={() => void copyText(node.username, t("label.username"), setHintState)}>
+            <Button type="text" onClick={() => copyText(node.username, t("label.username"), setHintState)}>
               {t("detail.copy")}
             </Button>
           </Space.Compact>
@@ -322,7 +322,7 @@ export default function NodeDetailDrawer() {
             ]}
             onChange={(value) => useStore.getState().setFormat(value as "link" | "curl")}
           />
-          <Button size="small" disabled={!preview} onClick={() => void copyText(preview, state.format === "link" ? t("label.socksLink") : t("label.curlCommand"), setHintState)}>
+          <Button size="small" disabled={!preview} onClick={() => copyText(preview, state.format === "link" ? t("label.socksLink") : t("label.curlCommand"), setHintState)}>
             {state.format === "link" ? t("detail.copyLink") : t("detail.copyCurl")}
           </Button>
         </Flex>

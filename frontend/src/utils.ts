@@ -118,29 +118,20 @@ export function connectionValues(
   return { link, curl: command };
 }
 
-export async function copyText(value: string, label: string, setHint: (message: string, failed: boolean) => void) {
+export function copyText(value: string, label: string, setHint: (message: string, failed: boolean) => void) {
   if (!value) return;
-  let copied = false;
-  try {
-    await navigator.clipboard.writeText(value);
-    copied = true;
-  } catch {
-    // The async clipboard API only exists in secure contexts (HTTPS or
-    // localhost); plain-HTTP LAN access needs a temporary selection for the
-    // legacy execCommand path to pick up.
-    const helper = document.createElement("textarea");
-    helper.value = value;
-    helper.style.position = "fixed";
-    helper.style.opacity = "0";
-    document.body.append(helper);
-    helper.focus();
-    helper.select();
-    try {
-      copied = document.execCommand("copy");
-    } catch {
-      copied = false;
-    }
-    helper.remove();
-  }
+  // One universal path: the async clipboard API only exists in secure
+  // contexts, so it would silently break plain-HTTP LAN access. execCommand
+  // copy is implemented by every browser and only needs the click gesture
+  // this button already provides.
+  const helper = document.createElement("textarea");
+  helper.value = value;
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.append(helper);
+  helper.focus();
+  helper.select();
+  const copied = document.execCommand("copy");
+  helper.remove();
   setHint(copied ? t("copy.done", { label }) : t("copy.failed", { label }), !copied);
 }
