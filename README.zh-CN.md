@@ -230,6 +230,10 @@ QUIC / HTTP/3 要求**客户端和所选节点都支持 UDP**。仅支持 TCP �
 
 UDP 会话及目标连接空闲 2 分钟后回收。每个会话最多保留 128 个目标，每个目标最多排队 8 个数据包。超出限制的包和 SOCKS5 分片包会被丢弃。
 
+## 架构
+
+OneSocks 是单个 Go 二进制：SOCKS5 端口按用户名选择出站节点，同一进程承载管理 API 与内嵌 Web UI，sing-box 作为协议内核，SQLite 负责持久化。订阅与粘贴内容经 `internal/parser` 解析成节点；每次变更都会重建一代运行时，已有会话在旧内核上排空。数据流、各包职责与关键设计决策见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
 ## 开发和发布
 
 ```bash

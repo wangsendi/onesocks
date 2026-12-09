@@ -230,6 +230,10 @@ QUIC / HTTP/3 requires UDP support in **both the client and the selected node**.
 
 UDP associations and destination connections expire after 2 minutes of inactivity. Each association allows up to 128 destinations, with 8 queued packets per destination. Packets beyond these limits and SOCKS5 fragments are dropped.
 
+## Architecture
+
+OneSocks is a single Go binary: a SOCKS5 endpoint that picks the outbound node by username, a management API with the embedded Web UI, sing-box as the protocol core, and SQLite storage. Subscriptions and pasted content flow through `internal/parser` into nodes; every change builds a new runtime generation while existing sessions drain onto the previous one. The data flow, package responsibilities, and design decisions are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Development and releases
 
 ```bash
