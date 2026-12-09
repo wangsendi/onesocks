@@ -24,7 +24,6 @@ export interface Filters {
 
 export interface BatchJob {
   kind: ProbeKind;
-  incompleteOnly: boolean;
   done: number;
   failed: number;
   stopped: boolean;

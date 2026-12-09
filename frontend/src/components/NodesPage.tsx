@@ -7,7 +7,7 @@ import { countryOptions, exportNodes, extraFilterKeys, filterOptions, filteredNo
 import { probeFiltered, probeIds } from "../probes";
 import { useStore } from "../store";
 import type { NodeInfo } from "../types";
-import { countryName, ipReport, nodeName, probeState, sourceName } from "../utils";
+import { countryName, ipReport, nodeName, sourceName } from "../utils";
 import {
   BatchBar,
   LabeledField,
@@ -45,7 +45,6 @@ export default function NodesPage() {
   const selected = state.nodeSelection;
   const pages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
   const current = Math.min(state.nodePage, pages);
-  const missing = filtered.filter((node) => probeState(node.ip_check) !== "success").length;
   const advanced = extraFilterKeys.filter((key) => filters[key] !== "").length;
   const anyFilter = Object.values(filters).some((value) => value !== "");
     const probeLocked = Boolean(state.batch) || Object.keys(state.probes).length > 0;
@@ -256,9 +255,6 @@ export default function NodesPage() {
             <DownOutlined />
           </Button>
         </Dropdown>
-        <Button disabled={state.busy} onClick={() => useStore.getState().openImportForm()}>
-          {t("import.button")}
-        </Button>
       </Toolbar>
 
       {selected.length > 0 && (
@@ -284,16 +280,11 @@ export default function NodesPage() {
       <StatStrip>
         <Space wrap size={8}>
           <Button size="small" disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("latency")}>
-            {state.batch?.kind === "latency" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchLatency")}
+            {state.batch?.kind === "latency" ? t("probe.running") : t("probe.batchLatency")}
           </Button>
           <Button size="small" disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("ip-check")}>
-            {state.batch?.kind === "ip-check" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchIP")}
+            {state.batch?.kind === "ip-check" ? t("probe.running") : t("probe.batchIP")}
           </Button>
-          <Tooltip title={t("probe.retestTooltip")}>
-            <Button size="small" disabled={probeLocked || missing === 0} onClick={() => void probeFiltered("ip-check", true)}>
-              {state.batch?.incompleteOnly ? t("probe.retestRunning") : t("probe.retest", { count: missing })}
-            </Button>
-          </Tooltip>
           {state.batch && (
             <Button size="small" type="text" onClick={() => useStore.getState().stopProbes()}>
               {t("probe.stop")}
@@ -328,14 +319,9 @@ export default function NodesPage() {
             emptyText:
               state.nodes.length === 0 ? (
                 <Empty description={t("empty.noNodes")}>
-                  <Space>
-                    <Button type="primary" onClick={() => useStore.getState().openSubscriptionForm()}>
-                      {t("empty.addFirstSubscription")}
-                    </Button>
-                    <Button onClick={() => useStore.getState().openImportForm()}>
-                      {t("import.button")}
-                    </Button>
-                  </Space>
+                  <Button type="primary" onClick={() => useStore.getState().openSubscriptionForm()}>
+                    {t("empty.addFirstSubscription")}
+                  </Button>
                 </Empty>
               ) : (
                 <Empty description={t("empty.noMatchingNodes")} image={Empty.PRESENTED_IMAGE_SIMPLE} />
