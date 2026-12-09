@@ -51,7 +51,10 @@ func run() error {
 	manager, err := service.New(context.Background(), service.Options{
 		DataDir: cfg.DataDir, OutboundInterface: cfg.OutboundInterface,
 		FetchTimeout: 30 * time.Second, RefreshInterval: 6 * time.Hour,
-		DrainTimeout: 5 * time.Minute,
+		DrainTimeout:        5 * time.Minute,
+		ProbeLatencyTimeout: parseDuration(cfg.ProbeLatencyTimeout, 5*time.Second),
+		ProbeIPTimeout:      parseDuration(cfg.ProbeIPTimeout, 15*time.Second),
+		ProbeLatencyURL:     cfg.ProbeLatencyURL, ProbeIPURL: cfg.ProbeIPURL,
 		Factory: func(ctx context.Context, nodes []engine.Node) (engine.Engine, error) {
 			return singbox.NewWithOptions(ctx, nodes, singbox.Options{OutboundInterface: cfg.OutboundInterface, NodeIPPreference: cfg.NodeIPPreference})
 		},
@@ -148,4 +151,16 @@ func withRequestTimeout(next http.Handler, timeout time.Duration) http.Handler {
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func parseDuration(value any, fallback time.Duration) time.Duration {
+	switch v := value.(type) {
+	case string:
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	case int:
+		return time.Duration(v) * time.Second
+	}
+	return fallback
 }

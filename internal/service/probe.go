@@ -115,7 +115,7 @@ func (m *Manager) runProbe(ctx context.Context, id, kind, target string) (*domai
 	defer cancel()
 	stop := context.AfterFunc(m.ctx, cancel)
 	defer stop()
-	return probe.Run(ctx, m, id, kind, target)
+	return probe.Run(ctx, m, id, kind, target, m.probeTimeouts)
 }
 
 // AcquireNode pins the active runtime generation for one node. It implements

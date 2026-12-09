@@ -15,20 +15,25 @@ import (
 const DefaultProbeConcurrency = 16
 
 type Config struct {
-	SOCKSListen       string `yaml:"socks_listen" json:"socks_listen"`
-	APIListen         string `yaml:"api_listen" json:"api_listen"`
-	DataDir           string `yaml:"data_dir" json:"data_dir"`
-	SOCKSPassword     string `yaml:"socks_password" json:"socks_password"`
-	APIToken          string `yaml:"api_token" json:"api_token"`
-	OutboundInterface string `yaml:"outbound_interface" json:"outbound_interface"`
-	NodeIPPreference  string `yaml:"node_ip_preference" json:"node_ip_preference"`
-	ProbeConcurrency  int    `yaml:"probe_concurrency" json:"probe_concurrency"`
+	SOCKSListen         string `yaml:"socks_listen" json:"socks_listen"`
+	APIListen           string `yaml:"api_listen" json:"api_listen"`
+	DataDir             string `yaml:"data_dir" json:"data_dir"`
+	SOCKSPassword       string `yaml:"socks_password" json:"socks_password"`
+	APIToken            string `yaml:"api_token" json:"api_token"`
+	OutboundInterface   string `yaml:"outbound_interface" json:"outbound_interface"`
+	NodeIPPreference    string `yaml:"node_ip_preference" json:"node_ip_preference"`
+	ProbeConcurrency    int    `yaml:"probe_concurrency" json:"probe_concurrency"`
+	ProbeLatencyTimeout any    `yaml:"probe_latency_timeout" json:"probe_latency_timeout"`
+	ProbeIPTimeout      any    `yaml:"probe_ip_timeout" json:"probe_ip_timeout"`
+	ProbeLatencyURL     string `yaml:"probe_latency_url" json:"probe_latency_url"`
+	ProbeIPURL          string `yaml:"probe_ip_url" json:"probe_ip_url"`
 }
 
 func Default() Config {
 	return Config{
 		SOCKSListen: "127.0.0.1:1080", APIListen: "127.0.0.1:8080", DataDir: "data",
 		ProbeConcurrency: DefaultProbeConcurrency, NodeIPPreference: "auto",
+		ProbeLatencyTimeout: "5s", ProbeIPTimeout: "15s",
 	}
 }
 

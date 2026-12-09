@@ -90,7 +90,7 @@ func TestProbeRunsTravelThroughTheLeaseConnection(t *testing.T) {
 		dials <- dial{network, address}
 		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 	}}
-	latency, _, err := Run(context.Background(), runtime, "n_1", KindLatency, latencyTarget)
+	latency, _, err := Run(context.Background(), runtime, "n_1", KindLatency, latencyTarget, Timeouts{Latency: 5 * time.Second, IPCheck: 40 * time.Second})
 	if err != nil || latency.Error != "" || latency.Milliseconds == nil || !latency.Reused || latency.Warning != "" || latency.CheckedAt.IsZero() {
 		t.Fatalf("latency=%+v error=%v", latency, err)
 	}
@@ -100,7 +100,7 @@ func TestProbeRunsTravelThroughTheLeaseConnection(t *testing.T) {
 	}
 	// Later probes build a fresh transport, so an earlier probe's connection is
 	// never reused even for the same node and kind.
-	if _, _, err := Run(context.Background(), runtime, "n_1", KindLatency, latencyTarget); err != nil {
+	if _, _, err := Run(context.Background(), runtime, "n_1", KindLatency, latencyTarget, Timeouts{Latency: 5 * time.Second, IPCheck: 40 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	<-requests
@@ -108,7 +108,7 @@ func TestProbeRunsTravelThroughTheLeaseConnection(t *testing.T) {
 	if len(dials) != 2 {
 		t.Fatal("a later probe reused an earlier probe connection")
 	}
-	_, ipCheck, err := Run(context.Background(), runtime, "n_1", KindIPCheck, ipTarget)
+	_, ipCheck, err := Run(context.Background(), runtime, "n_1", KindIPCheck, ipTarget, Timeouts{Latency: 5 * time.Second, IPCheck: 40 * time.Second})
 	if err != nil || ipCheck.Error != "" || string(ipCheck.Data) != ipBody || ipCheck.CheckedAt.IsZero() {
 		t.Fatalf("IP check=%+v error=%v", ipCheck, err)
 	}
@@ -153,7 +153,7 @@ func TestLatencyConnectionCloseFallbackAndSecondRoundFailure(t *testing.T) {
 			runtime := &stubRuntime{dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 			}}
-			latency, _, err := Run(context.Background(), runtime, "n_1", KindLatency, "http://latency.fixture.test/latency")
+			latency, _, err := Run(context.Background(), runtime, "n_1", KindLatency, "http://latency.fixture.test/latency", DefaultTimeouts())
 			if err != nil || latency == nil {
 				t.Fatalf("probe: %+v %v", latency, err)
 			}
@@ -179,7 +179,7 @@ func TestDialFailureIsNodeDataWithoutDirectFallback(t *testing.T) {
 		return nil, errors.New("selected proxy is unavailable")
 	}}
 	for _, kind := range []string{KindLatency, KindIPCheck} {
-		latency, ipCheck, err := Run(context.Background(), runtime, "n_1", kind, target.URL)
+		latency, ipCheck, err := Run(context.Background(), runtime, "n_1", kind, target.URL, DefaultTimeouts())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -209,7 +209,7 @@ func TestIPCheckPreservesUpstreamErrorAndRetryAfter(t *testing.T) {
 	runtime := &stubRuntime{dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 	}}
-	_, ipCheck, err := Run(context.Background(), runtime, "n_1", KindIPCheck, "http://iplogs.fixture.test/v1/check")
+	_, ipCheck, err := Run(context.Background(), runtime, "n_1", KindIPCheck, "http://iplogs.fixture.test/v1/check", DefaultTimeouts())
 	if err != nil || ipCheck == nil || string(ipCheck.Data) != body || !strings.Contains(ipCheck.Error, "rate limit exceeded") || !strings.Contains(ipCheck.Error, "Retry-After: 60") || requests.Load() != 1 {
 		t.Fatalf("upstream error lost or retried: %+v error=%v requests=%d", ipCheck, err, requests.Load())
 	}
@@ -226,7 +226,7 @@ func TestIPCheckRejectsInvalidSuccessfulResponses(t *testing.T) {
 			runtime := &stubRuntime{dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 			}}
-			_, ipCheck, err := Run(context.Background(), runtime, "n_1", KindIPCheck, "http://iplogs.fixture.test/v1/check")
+			_, ipCheck, err := Run(context.Background(), runtime, "n_1", KindIPCheck, "http://iplogs.fixture.test/v1/check", DefaultTimeouts())
 			if err != nil || ipCheck == nil || ipCheck.Error == "" {
 				t.Fatalf("malformed success accepted: %+v error=%v", ipCheck, err)
 			}
@@ -243,7 +243,7 @@ func TestRunRejectsUnknownProbeKindWithoutLeasing(t *testing.T) {
 		t.Fatal("unknown kind dialed the lease")
 		return nil, nil
 	}}
-	latency, ipCheck, err := Run(context.Background(), runtime, "n_1", "traceroute", "http://fixture.test/target")
+	latency, ipCheck, err := Run(context.Background(), runtime, "n_1", "traceroute", "http://fixture.test/target", DefaultTimeouts())
 	if latency != nil || ipCheck != nil || err == nil {
 		t.Fatalf("unknown kind ran a probe: %+v %+v %v", latency, ipCheck, err)
 	}
@@ -261,8 +261,8 @@ func TestRunAppliesPerKindTimeouts(t *testing.T) {
 		kind string
 		want time.Duration
 	}{
-		{KindLatency, latencyTimeout},
-		{KindIPCheck, ipCheckTimeout},
+		{KindLatency, 5 * time.Second},
+		{KindIPCheck, 40 * time.Second},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			started := time.Now()
@@ -270,7 +270,7 @@ func TestRunAppliesPerKindTimeouts(t *testing.T) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}}
-			latency, ipCheck, err := Run(context.Background(), runtime, "n_1", tc.kind, "http://fixture.test/target")
+			latency, ipCheck, err := Run(context.Background(), runtime, "n_1", tc.kind, "http://fixture.test/target", DefaultTimeouts())
 			if err != nil {
 				t.Fatal(err)
 			}

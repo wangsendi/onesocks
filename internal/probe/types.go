@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"time"
 
 	"onesocks/internal/domain"
 )
@@ -17,6 +18,26 @@ const (
 	DefaultLatencyURL = "https://cp.cloudflare.com/generate_204"
 	DefaultIPCheckURL = "https://iplogs.com/v1/check"
 )
+
+// Probe timeouts. The IP check dials through the node's own tunnel, so a
+// dead or silent node holds a batch worker for the full window; 15s covers
+// live tunnels (TLS + POST through one proxy hop) while failing dead ones
+// roughly three times faster than the previous 40s budget.
+const (
+	DefaultLatencyTimeout = 5 * time.Second
+	DefaultIPCheckTimeout = 15 * time.Second
+)
+
+// Timeouts carries the per-kind probe budgets; DefaultTimeouts matches the
+// package defaults.
+type Timeouts struct {
+	Latency time.Duration
+	IPCheck time.Duration
+}
+
+func DefaultTimeouts() Timeouts {
+	return Timeouts{Latency: DefaultLatencyTimeout, IPCheck: DefaultIPCheckTimeout}
+}
 
 // ValidKind reports whether kind names a supported probe.
 func ValidKind(kind string) bool {

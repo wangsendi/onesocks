@@ -18,18 +18,11 @@ import (
 	"onesocks/internal/domain"
 )
 
-// Per-kind budgets. Latency wants a quick verdict; the IP check talks to a
-// rate-limited upstream that may legitimately take longer.
-const (
-	latencyTimeout = 5 * time.Second
-	ipCheckTimeout = 40 * time.Second
-)
-
 // Run executes one probe for nodeID through that node's own outbound, with
 // target as the probe URL. A returned error means the probe never ran (the
 // runtime could not be pinned); every reachable failure is node data on the
 // matching result instead, so callers can cache it like a verdict.
-func Run(ctx context.Context, runtime Runtime, nodeID, kind, target string) (*domain.LatencyResult, *domain.IPCheckResult, error) {
+func Run(ctx context.Context, runtime Runtime, nodeID, kind, target string, timeouts Timeouts) (*domain.LatencyResult, *domain.IPCheckResult, error) {
 	if !ValidKind(kind) {
 		return nil, nil, &domain.Error{Code: "invalid_input", Message: "unknown node probe type"}
 	}
@@ -38,9 +31,9 @@ func Run(ctx context.Context, runtime Runtime, nodeID, kind, target string) (*do
 		return nil, nil, err
 	}
 	defer lease.Close()
-	timeout := ipCheckTimeout
+	timeout := timeouts.IPCheck
 	if kind == KindLatency {
-		timeout = latencyTimeout
+		timeout = timeouts.Latency
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

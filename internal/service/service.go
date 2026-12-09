@@ -21,40 +21,45 @@ import (
 )
 
 type Options struct {
-	DataDir           string
-	FetchTimeout      time.Duration
-	RefreshInterval   time.Duration
-	DrainTimeout      time.Duration
-	OutboundInterface string
-	Factory           engine.Factory
-	Version           string
+	DataDir             string
+	FetchTimeout        time.Duration
+	ProbeLatencyTimeout time.Duration
+	ProbeIPTimeout      time.Duration
+	ProbeLatencyURL     string
+	ProbeIPURL          string
+	RefreshInterval     time.Duration
+	DrainTimeout        time.Duration
+	OutboundInterface   string
+	Factory             engine.Factory
+	Version             string
 	// WARPAPIURL overrides the Cloudflare enrollment endpoint; empty uses the
 	// public default (tests point it at a stub server).
 	WARPAPIURL string
 }
 
 type Manager struct {
-	mu          sync.RWMutex
-	updates     chan struct{}
-	refreshWake chan struct{}
-	state       store.State
-	active      *generation
-	disabled    map[string]bool
-	diagnostics map[string]*nodeDiagnostics
-	latencyURL  string
-	ipCheckURL  string
-	generations map[*generation]struct{}
-	closed      bool
-	updating    atomic.Bool
-	options     Options
-	store       *store.Store
-	client      *http.Client
-	started     time.Time
-	ctx         context.Context
-	cancel      context.CancelFunc
-	background  sync.WaitGroup
-	closeOnce   sync.Once
-	closeErr    error
+	mu            sync.RWMutex
+	updates       chan struct{}
+	refreshWake   chan struct{}
+	state         store.State
+	active        *generation
+	disabled      map[string]bool
+	diagnostics   map[string]*nodeDiagnostics
+	latencyURL    string
+	probeTimeouts probe.Timeouts
+	ipCheckURL    string
+	generations   map[*generation]struct{}
+	closed        bool
+	updating      atomic.Bool
+	options       Options
+	store         *store.Store
+	client        *http.Client
+	started       time.Time
+	ctx           context.Context
+	cancel        context.CancelFunc
+	background    sync.WaitGroup
+	closeOnce     sync.Once
+	closeErr      error
 }
 
 func New(ctx context.Context, options Options) (_ *Manager, err error) {
@@ -75,7 +80,21 @@ func New(ctx context.Context, options Options) (_ *Manager, err error) {
 			_ = database.Close()
 		}
 	}()
-	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), refreshWake: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: probe.DefaultLatencyURL, ipCheckURL: probe.DefaultIPCheckURL}
+	probeTimeouts := probe.DefaultTimeouts()
+	if options.ProbeLatencyTimeout > 0 {
+		probeTimeouts.Latency = options.ProbeLatencyTimeout
+	}
+	if options.ProbeIPTimeout > 0 {
+		probeTimeouts.IPCheck = options.ProbeIPTimeout
+	}
+	latencyURL, ipCheckURL := options.ProbeLatencyURL, options.ProbeIPURL
+	if latencyURL == "" {
+		latencyURL = probe.DefaultLatencyURL
+	}
+	if ipCheckURL == "" {
+		ipCheckURL = probe.DefaultIPCheckURL
+	}
+	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), refreshWake: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: latencyURL, ipCheckURL: ipCheckURL, probeTimeouts: probeTimeouts}
 	m.state, err = database.Load(ctx)
 	if err != nil {
 		return nil, err
