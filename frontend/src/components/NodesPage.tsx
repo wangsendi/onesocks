@@ -43,6 +43,7 @@ export default function NodesPage() {
   const missing = filtered.filter((node) => probeState(node.ip_check) !== "success").length;
   const advanced = extraFilterKeys.filter((key) => filters[key] !== "").length;
   const anyFilter = Object.values(filters).some((value) => value !== "");
+  const scopeIds = selected.length > 0 ? selected : filtered.map((node) => node.id);
   const probeLocked = Boolean(state.batch) || Object.keys(state.probes).length > 0;
   // Which enable/disable batch call is in flight, so only the pressed button
   // spins while the store keeps the rows optimistically updated.
@@ -236,19 +237,35 @@ export default function NodesPage() {
         </Button>
       </Toolbar>
 
+      {selected.length > 0 && (
+        <BatchBar count={selected.length}>
+          <Button size="small" loading={pendingEnable === "enable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(true)}>
+            {t("batch.enable")}
+          </Button>
+          <Button size="small" loading={pendingEnable === "disable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(false)}>
+            {t("batch.disable")}
+          </Button>
+          <Button size="small" type="text" disabled={pendingEnable !== null} onClick={() => useStore.getState().clearNodeSelection()}>
+            {t("batch.clear")}
+          </Button>
+        </BatchBar>
+      )}
+
       <StatStrip>
         <Space wrap size={8}>
-          <Button size="small" disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("latency")}>
-            {state.batch?.kind === "latency" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchLatency")}
+          <Button size="small" disabled={probeLocked || scopeIds.length === 0} onClick={() => void probeIds("latency", scopeIds)}>
+            {state.batch?.kind === "latency" && !state.batch.incompleteOnly ? t("probe.running") : selected.length > 0 ? t("probe.selectedLatency", { count: selected.length }) : t("probe.batchLatency")}
           </Button>
-          <Button size="small" disabled={probeLocked || filtered.length === 0} onClick={() => void probeFiltered("ip-check")}>
-            {state.batch?.kind === "ip-check" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchIP")}
+          <Button size="small" disabled={probeLocked || scopeIds.length === 0} onClick={() => void probeIds("ip-check", scopeIds)}>
+            {state.batch?.kind === "ip-check" && !state.batch.incompleteOnly ? t("probe.running") : selected.length > 0 ? t("probe.selectedIP", { count: selected.length }) : t("probe.batchIP")}
           </Button>
-          <Tooltip title={t("probe.retestTooltip")}>
-            <Button size="small" disabled={probeLocked || missing === 0} onClick={() => void probeFiltered("ip-check", true)}>
-              {state.batch?.incompleteOnly ? t("probe.retestRunning") : t("probe.retest", { count: missing })}
-            </Button>
-          </Tooltip>
+          {selected.length === 0 && (
+            <Tooltip title={t("probe.retestTooltip")}>
+              <Button size="small" disabled={probeLocked || missing === 0} onClick={() => void probeFiltered("ip-check", true)}>
+                {state.batch?.incompleteOnly ? t("probe.retestRunning") : t("probe.retest", { count: missing })}
+              </Button>
+            </Tooltip>
+          )}
           {state.batch && (
             <Button size="small" type="text" onClick={() => useStore.getState().stopProbes()}>
               {t("probe.stop")}
@@ -259,34 +276,6 @@ export default function NodesPage() {
           <Typography.Text type="success" style={{ fontSize: 12 }}>{state.probeProgress}</Typography.Text>
         )}
       </StatStrip>
-
-      {selected.length > 0 && (
-        <BatchBar count={selected.length}>
-          <Button size="small" loading={pendingEnable === "enable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(true)}>
-            {t("batch.enable")}
-          </Button>
-          <Button size="small" loading={pendingEnable === "disable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(false)}>
-            {t("batch.disable")}
-          </Button>
-          <Button size="small" disabled={probeLocked || state.busy} onClick={() => void probeIds("latency", selected)}>
-            {state.batch?.kind === "latency" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchLatency")}
-          </Button>
-          <Button size="small" disabled={probeLocked || state.busy} onClick={() => void probeIds("ip-check", selected)}>
-            {state.batch?.kind === "ip-check" && !state.batch.incompleteOnly ? t("probe.running") : t("probe.batchIP")}
-          </Button>
-          <Button size="small" type="text" disabled={pendingEnable !== null} onClick={() => useStore.getState().clearNodeSelection()}>
-            {t("batch.clear")}
-          </Button>
-          {state.batch && (
-            <Button size="small" type="text" onClick={() => useStore.getState().stopProbes()}>
-              {t("probe.stop")}
-            </Button>
-          )}
-          {state.probeProgress && (
-            <Typography.Text type="success" style={{ fontSize: 12 }}>{state.probeProgress}</Typography.Text>
-          )}
-        </BatchBar>
-      )}
 
       <ListCard>
         <Table<NodeInfo>

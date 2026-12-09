@@ -51,6 +51,8 @@ export const nodesZh = {
 
   "probe.batchLatency": "批量延迟探测",
   "probe.batchIP": "批量 IP 检测",
+  "probe.selectedLatency": "检测所选（{count}）",
+  "probe.selectedIP": "检测所选 IP（{count}）",
   "probe.retest": "补测 IP（{count}）",
   "probe.retestTooltip": "只检测当前筛选范围内未检测或上次失败的节点，包含其他分页",
   "probe.stop": "停止检测",
@@ -205,6 +207,8 @@ export const nodesEn: Record<keyof typeof nodesZh, string> = {
 
   "probe.batchLatency": "Batch latency check",
   "probe.batchIP": "Batch IP check",
+  "probe.selectedLatency": "Check selected ({count})",
+  "probe.selectedIP": "Check selected IPs ({count})",
   "probe.retest": "Recheck IPs ({count})",
   "probe.retestTooltip": "Only rechecks untested or failed nodes inside the current filter, across all pages",
   "probe.stop": "Stop checks",
