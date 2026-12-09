@@ -9,7 +9,7 @@ import { useStore } from "../store";
 import type { NodeInfo } from "../types";
 import { countryName, ipReport, nodeLatency, nodeName, nodeScore, sourceName } from "../utils";
 import {
-  BatchBar,
+  SelectionBar,
   LabeledField,
   ListCard,
   NodeMetricCell,
@@ -272,7 +272,7 @@ export default function NodesPage() {
       </Toolbar>
 
       {selected.length > 0 && (
-        <BatchBar count={selected.length}>
+        <SelectionBar count={selected.length}>
           <Button size="small" loading={pendingEnable === "enable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(true)}>
             {t("batch.enable")}
           </Button>
@@ -288,7 +288,7 @@ export default function NodesPage() {
           <Button size="small" type="text" disabled={pendingEnable !== null} onClick={() => useStore.getState().clearNodeSelection()}>
             {t("batch.clear")}
           </Button>
-        </BatchBar>
+        </SelectionBar>
       )}
 
       <StatStrip>

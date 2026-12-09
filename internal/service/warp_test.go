@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"onesocks/internal/domain"
 	"onesocks/internal/engine"
 	"onesocks/internal/warp"
 )
@@ -74,5 +75,37 @@ func TestRegisterWARPExtendsTheManagedPool(t *testing.T) {
 	}
 	if _, err := m.RegisterWARP(context.Background(), warp.MaxPerCall+1, ""); err == nil {
 		t.Fatal("an oversized count was accepted")
+	}
+}
+
+func TestRegisterWARPDerivesAFreeNameWhenTheDefaultIsTaken(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"dx","config":{"client_id":"pI5O","interface":{"addresses":{"v4":"172.16.0.2","v6":"2606:4700:110::a"}},"peers":[{"public_key":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="}]}}`))
+	}))
+	t.Cleanup(api.Close)
+	m, err := New(context.Background(), Options{
+		DataDir: t.TempDir(), FetchTimeout: time.Second, RefreshInterval: time.Hour, DrainTimeout: time.Second,
+		Factory:    func(context.Context, []engine.Node) (engine.Engine, error) { return &probeEngine{}, nil },
+		WARPAPIURL: api.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	// An unrelated subscription already owns the default name.
+	subServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ss://YWVzLTEyOC1nY206cHc@example.org:443#placeholder"))
+	}))
+	t.Cleanup(subServer.Close)
+	if _, err := m.Create(context.Background(), domain.SubscriptionInput{Name: "WARP", URL: subServer.URL, RefreshInterval: "1h"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := m.RegisterWARP(context.Background(), 1, "")
+	if err != nil {
+		t.Fatalf("registration failed on a name collision: %v", err)
+	}
+	if result.Subscription.Name != "WARP-2" {
+		t.Fatalf("pool subscription named %q, want WARP-2", result.Subscription.Name)
 	}
 }

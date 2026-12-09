@@ -60,7 +60,7 @@ export function StatStrip({ children }: { children: ReactNode }) {
 // The batch action bar: a floating pill centered above the page bottom. It
 // appears over the content instead of occupying a row — selection appearing
 // must never shift the table layout.
-export function BatchBar({ count, children }: { count: number; children: ReactNode }) {
+export function SelectionBar({ count, children }: { count: number; children: ReactNode }) {
   const { token } = theme.useToken();
   return (
     <Flex

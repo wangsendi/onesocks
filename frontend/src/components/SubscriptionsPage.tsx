@@ -6,7 +6,7 @@ import { useStore } from "../store";
 import type { SubscriptionInfo } from "../types";
 import { isManualImport } from "../utils";
 import {
-  BatchBar,
+  SelectionBar,
   ListCard,
   PageShell,
   SUBSCRIPTIONS_TABLE_SCROLL_Y,
@@ -175,7 +175,7 @@ export default function SubscriptionsPage() {
         }
       />
       {selected.length > 0 && (
-        <BatchBar count={selected.length}>
+        <SelectionBar count={selected.length}>
           <Button size="small" loading={refreshing} disabled={refreshing || state.busy} onClick={() => void refreshSelected()}>
             {t("batch.refreshSelected")}
           </Button>
@@ -185,7 +185,7 @@ export default function SubscriptionsPage() {
           <Button size="small" type="text" disabled={state.busy} onClick={() => useStore.getState().clearSubSelection()}>
             {t("batch.clear")}
           </Button>
-        </BatchBar>
+        </SelectionBar>
       )}
       <ListCard>
         <Table<SubscriptionInfo>

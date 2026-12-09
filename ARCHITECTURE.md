@@ -91,6 +91,8 @@ YAML → `Config`，默认 `127.0.0.1:1080` / `127.0.0.1:8080` / `data_dir=data`
 | `import.go` | 手动导入（`manual:` 前缀） |
 | `warp.go` | WARP 池注册与重建 |
 | `probe.go` | 探测的薄适配层：校验/并发去重、诊断状态按节点身份缓存（`reconcileDiagnostics` 在每代发布时对齐）、持久化；执行逻辑委托 `internal/probe`，并为其实现 `Runtime`（`AcquireNode`） |
+| `source.go` | 订阅内容来源抽象：`url`（HTTP 拉取）/ `manual`（导入，永不重取）/ `warp-pool`（注册时再生）三种实现，消除 URL 前缀特判 |
+| `scheduler.go` | 更新调度：`Start`/`nextDue`/`refreshDue`，按订阅自身的 refresh_interval 计算到期时间 |
 | `traffic.go` | `Subscription-Userinfo` 头解析 |
 
 边界：不解析文档（调 parser）、不实现协议（调 engine）、不认识 SQL（调 store）。
