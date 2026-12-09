@@ -102,7 +102,6 @@ const zh = {
   "col.score": "风险评分",
   "col.enabled": "启用",
   "col.actions": "操作",
-  "action.connect": "连接",
   "action.details": "详情",
 
   "batch.selected": "已选 {count}",
@@ -396,7 +395,6 @@ const en: Dict = {
   "col.score": "Risk score",
   "col.enabled": "Enabled",
   "col.actions": "Actions",
-  "action.connect": "Connect",
   "action.details": "Details",
 
   "batch.selected": "{count} selected",

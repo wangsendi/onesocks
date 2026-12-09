@@ -26,7 +26,7 @@ export const SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH = "calc(100vh - 344px)";
 export const NODES_TABLE_SCROLL_X = 1176;
 export const SUBSCRIPTIONS_TABLE_SCROLL_X = 1176;
 
-export type MetricTone = "success" | "warning" | "danger" | "secondary";
+type MetricTone = "success" | "warning" | "danger" | "secondary";
 
 // Section wrapper: fills the viewport height under the fixed header and carries
 // the accessible name used by the skip link.
@@ -120,7 +120,7 @@ export function NodeMetricCell({ state, node, kind, label }: { state: StoreState
 
 // Colored verdict text for latency / score / status cells. `title` keeps error
 // details reachable on hover without wrapping the cell.
-export function MetricText({ tone, title, children }: { tone?: MetricTone; title?: string; children: ReactNode }) {
+function MetricText({ tone, title, children }: { tone?: MetricTone; title?: string; children: ReactNode }) {
   return (
     <span title={title} style={{ whiteSpace: "nowrap" }}>
       <Typography.Text type={tone}>{children}</Typography.Text>
@@ -192,7 +192,7 @@ function TruncateCell({ title, children }: { title?: ReactNode; children: ReactN
 }
 
 // Locale-aware full date (with year) used by the expiry display.
-export function fullDateTime(value: Date): string {
+function fullDateTime(value: Date): string {
   return value.toLocaleString(intlLocale(), { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 

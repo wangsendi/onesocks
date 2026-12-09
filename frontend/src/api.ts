@@ -66,23 +66,23 @@ export async function api<T = unknown>(
   return result as T;
 }
 
-// Frozen batch contracts (the backend lands separately; the shapes below are
-// the agreed payloads for the multi-select operations).
+// Batch operation payloads (backend: POST /api/nodes/enabled,
+// /api/subscriptions/refresh, /api/subscriptions/delete).
 
-export interface NodesEnabledRequest {
+interface NodesEnabledRequest {
   ids: string[];
   enabled: boolean;
 }
 
-export interface NodesEnabledResult {
+interface NodesEnabledResult {
   updated: number;
 }
 
-export interface SubscriptionsRefreshRequest {
+interface SubscriptionsRefreshRequest {
   ids: string[];
 }
 
-export interface SubscriptionsRefreshResult {
+interface SubscriptionsRefreshResult {
   subscriptions: SubscriptionInfo[];
   errors: string[];
   // Per-subscription refresh hints ("name: message"), e.g. manual imports
@@ -90,11 +90,11 @@ export interface SubscriptionsRefreshResult {
   warnings?: string[];
 }
 
-export interface SubscriptionsDeleteRequest {
+interface SubscriptionsDeleteRequest {
   ids: string[];
 }
 
-export interface SubscriptionsDeleteResult {
+interface SubscriptionsDeleteResult {
   deleted: number;
 }
 

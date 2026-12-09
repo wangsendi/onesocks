@@ -34,7 +34,7 @@ export function scoreText(data?: IPReport | null): string {
   return typeof data?.score === "number" ? String(data.score) : "—";
 }
 
-export function shellQuote(value: string): string {
+function shellQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\"'\"'") + "'";
 }
 

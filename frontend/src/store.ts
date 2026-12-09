@@ -6,9 +6,9 @@ import type { ApiError } from "./api";
 import type { Config, MutationResult, NodeInfo, NodeList, ProbeKind, Status, SubscriptionInfo, SubscriptionList } from "./types";
 import { defaultAddress } from "./utils";
 
-export type View = "boot" | "login" | "app";
+type View = "boot" | "login" | "app";
 export type PageName = "nodes" | "subscriptions";
-export type DialogName = "subscription" | "delete" | "warp" | "import";
+type DialogName = "subscription" | "delete" | "warp" | "import";
 export type DetailPage = "connection" | "diagnostics";
 
 export interface Filters {
@@ -31,7 +31,7 @@ export interface BatchJob {
   stopped: boolean;
 }
 
-export interface Notice {
+interface Notice {
   message: string;
   error: boolean;
   persistent: boolean;
@@ -69,7 +69,6 @@ export interface StoreState {
   probes: Record<string, true>;
   batch: BatchJob | null;
   probeProgress: string;
-  lastSync: string;
   detailID: string;
   detailPage: DetailPage;
   format: "link" | "curl";
@@ -134,7 +133,7 @@ export interface StoreState {
 const tokenKey = "onesocks.apiToken";
 const themeKey = "onesocks.theme";
 
-export function savedToken(value?: string): string {
+function savedToken(value?: string): string {
   try {
     if (value === undefined) return sessionStorage.getItem(tokenKey) || "";
     if (value) sessionStorage.setItem(tokenKey, value);
@@ -208,7 +207,6 @@ export const useStore = create<StoreState>((set, get) => ({
   probes: {},
   batch: null,
   probeProgress: "",
-  lastSync: "",
   detailID: "",
   detailPage: "connection",
   format: "link",
@@ -341,7 +339,6 @@ export const useStore = create<StoreState>((set, get) => ({
       patch.subSelection = get().subSelection.filter((id) => (subscriptions?.items || []).some((sub) => sub.id === id));
       patch.subscriptions = subscriptions?.items || [];
       patch.generation = nodes?.generation ?? get().generation;
-      patch.lastSync = "更新于 " + new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
       set(patch);
       return true;
     } finally {

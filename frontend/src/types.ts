@@ -43,7 +43,7 @@ export interface IPInfo {
   prefix_holder?: string;
 }
 
-export interface IPSignal {
+interface IPSignal {
   type: string;
   matched: boolean;
   weight?: number;
@@ -87,7 +87,7 @@ export interface NodeInfo {
   ip_check?: IPCheckResult | null;
 }
 
-export interface SubscriptionTraffic {
+interface SubscriptionTraffic {
   upload_bytes?: number | null;
   download_bytes?: number | null;
   total_bytes?: number | null;
