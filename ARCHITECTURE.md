@@ -90,10 +90,14 @@ YAML → `Config`，默认 `127.0.0.1:1080` / `127.0.0.1:8080` / `data_dir=data`
 | `subscription.go` | 订阅 CRUD、批量刷新/删除、`fetch`、刷新调度器（按持久化的 `last_attempt_at` 计算最近到期时间，`refreshWake` 单槽 channel 合并唤醒） |
 | `import.go` | 手动导入（`manual:` 前缀） |
 | `warp.go` | WARP 池注册与重建 |
-| `probe.go` | 延迟 / 出口 IP 探测；诊断状态按节点身份缓存，`reconcileDiagnostics` 在每代发布时对齐 |
+| `probe.go` | 探测的薄适配层：校验/并发去重、诊断状态按节点身份缓存（`reconcileDiagnostics` 在每代发布时对齐）、持久化；执行逻辑委托 `internal/probe`，并为其实现 `Runtime`（`AcquireNode`） |
 | `traffic.go` | `Subscription-Userinfo` 头解析 |
 
 边界：不解析文档（调 parser）、不实现协议（调 engine）、不认识 SQL（调 store）。
+
+### internal/probe — 节点探测执行
+
+延迟（两轮 HEAD、以复用连接的第二轮为准）与出口 IP（POST 查询）的执行逻辑：按 kind 的超时预算（5s / 40s）、无环境代理或直连回退、可达的失败都作为节点数据返回而非错误。依赖方向是单向的：本包只依赖 `internal/domain`，通过 `Runtime` 接口（`AcquireNode`，由 service.Manager 用活跃 generation 的租约实现）获得按节点拨号的能力。批量调度 `Batch` 也在这里：槽位上限由调用方注入（`Slots`，API 传入共享的 `semaphore.Weighted`），先占槽再起 goroutine，排队中的任务不占 worker 或节点租约。NDJSON 流式输出与结果持久化留在 api / service。
 
 ### internal/engine 与 internal/engine/singbox — 内核封装
 
@@ -127,7 +131,7 @@ gin。包顶部的 `Service` 接口是它与 service 之间的全部契约。
 
 - 中间件：Bearer token 常量时间比较、统一安全响应头。
 - 错误映射集中在 `serviceError`：`invalid_input`→400、`not_found`→404、`conflict`→409、`fetch_failed`→502、`parse_failed`→422、`closed`→503、`canceled`→408。
-- 批量探测 `probe.go`：`semaphore.Weighted` 限并发（`probe_concurrency`），NDJSON 逐行流式输出，每行单独设置写超时，排队中的任务不占节点租约。
+- 批量探测 `probe.go`：调度委托 `internal/probe.Batch`（`semaphore.Weighted` 限并发，`probe_concurrency`），本包保留路由、NDJSON 逐行流式输出与每行的写超时，`wireResult` 把批次条目映射成前端解析的行格式。
 
 ### internal/webui — 内嵌 UI 与响应压缩
 

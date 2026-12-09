@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sync"
 	"time"
 
 	"onesocks/internal/domain"
+	"onesocks/internal/probe"
 
 	"github.com/gin-gonic/gin"
 )
@@ -26,10 +26,32 @@ func (h *handler) probe(kind string) gin.HandlerFunc {
 	}
 }
 
+// probeResult is one NDJSON line of a batch probe. The frontend parses this
+// shape, so field names and omission rules are wire contract.
 type probeResult struct {
 	ID    string            `json:"id"`
 	Node  *domain.NodeInfo  `json:"node,omitempty"`
 	Error map[string]string `json:"error,omitempty"`
+}
+
+// wireResult maps a finished batch item onto the probeResult wire shape.
+func wireResult(item probe.Result) *probeResult {
+	result := &probeResult{ID: item.ID, Node: item.Node}
+	if item.Err == nil {
+		return result
+	}
+	code := "internal_error"
+	var detail *domain.Error
+	switch {
+	case errors.As(item.Err, &detail):
+		code = detail.Code
+	case errors.Is(item.Err, context.DeadlineExceeded):
+		code = "timeout"
+	case errors.Is(item.Err, context.Canceled):
+		code = "canceled"
+	}
+	result.Error = map[string]string{"code": code, "message": item.Err.Error()}
+	return result
 }
 
 func (h *handler) probeBatch(c *gin.Context) {
@@ -40,7 +62,7 @@ func (h *handler) probeBatch(c *gin.Context) {
 	if !decode(c, &input) {
 		return
 	}
-	if input.Kind != "latency" && input.Kind != "ip-check" {
+	if !probe.ValidKind(input.Kind) {
 		writeError(c, http.StatusBadRequest, "invalid_input", "kind must be latency or ip-check")
 		return
 	}
@@ -74,11 +96,13 @@ func (h *handler) probeBatch(c *gin.Context) {
 	}
 
 	ctx, cancel := context.WithCancel(c.Request.Context())
-	results := make(chan probeResult)
+	results := make(chan probe.Result)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.runBatch(ctx, input.IDs, input.Kind, results)
+		probe.Batch(ctx, input.IDs, h.probeSlots, func(ctx context.Context, id string) (domain.NodeInfo, error) {
+			return h.service.Probe(ctx, id, input.Kind)
+		}, results)
 	}()
 	defer func() {
 		cancel()
@@ -88,50 +112,10 @@ func (h *handler) probeBatch(c *gin.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case result, ok := <-results:
-			if !ok || write(&result) != nil {
+		case item, ok := <-results:
+			if !ok || write(wireResult(item)) != nil {
 				return
 			}
 		}
-	}
-}
-
-func (h *handler) runBatch(ctx context.Context, ids []string, kind string, results chan<- probeResult) {
-	defer close(results)
-	var workers sync.WaitGroup
-	defer workers.Wait()
-	for _, id := range ids {
-		// Acquire before starting a goroutine: queued IDs consume no worker or
-		// node lease. Scheduling runs separately from the NDJSON response writer.
-		if err := h.probeSlots.Acquire(ctx, 1); err != nil {
-			return
-		}
-		workers.Go(func() {
-			defer h.probeSlots.Release(1)
-			if ctx.Err() != nil {
-				return
-			}
-			node, err := h.service.Probe(ctx, id, kind)
-			result := probeResult{ID: id}
-			if err == nil {
-				result.Node = &node
-			} else {
-				code := "internal_error"
-				var detail *domain.Error
-				switch {
-				case errors.As(err, &detail):
-					code = detail.Code
-				case errors.Is(err, context.DeadlineExceeded):
-					code = "timeout"
-				case errors.Is(err, context.Canceled):
-					code = "canceled"
-				}
-				result.Error = map[string]string{"code": code, "message": err.Error()}
-			}
-			select {
-			case results <- result:
-			case <-ctx.Done():
-			}
-		})
 	}
 }

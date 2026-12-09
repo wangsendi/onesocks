@@ -38,10 +38,7 @@ func (m *Manager) ImportContent(ctx context.Context, name, content string) (doma
 		if err != nil {
 			message = err.Error()
 		}
-		if len(parsed.Warnings) > 0 {
-			message += "; " + strings.Join(parsed.Warnings, "; ")
-		}
-		return domain.MutationResult{}, coded("parse_failed", message)
+		return domain.MutationResult{}, coded("parse_failed", parseFailureMessage(message, parsed.Warnings))
 	}
 	var id [10]byte
 	if _, err := rand.Read(id[:]); err != nil {

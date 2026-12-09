@@ -16,6 +16,7 @@ import (
 
 	"onesocks/internal/domain"
 	"onesocks/internal/engine"
+	"onesocks/internal/probe"
 	"onesocks/internal/store"
 )
 
@@ -74,7 +75,7 @@ func New(ctx context.Context, options Options) (_ *Manager, err error) {
 			_ = database.Close()
 		}
 	}()
-	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), refreshWake: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: defaultLatencyURL, ipCheckURL: defaultIPCheckURL}
+	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), refreshWake: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: probe.DefaultLatencyURL, ipCheckURL: probe.DefaultIPCheckURL}
 	m.state, err = database.Load(ctx)
 	if err != nil {
 		return nil, err

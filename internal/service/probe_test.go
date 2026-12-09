@@ -56,64 +56,40 @@ func assertProbeLeaseReleased(t *testing.T, m *Manager) {
 	}
 }
 
-func TestProbesUseSelectedLeaseAndPreserveFullIPResponse(t *testing.T) {
+// Probes must dial through the selected lease and the cached diagnostics the
+// manager hands out must be copies. Wire-level request shape and the
+// connection reuse rules live in internal/probe.
+func TestProbeDialsThroughTheSelectedLeaseAndReturnsDefensiveCopies(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://proxy.fixture.invalid:9090")
 	t.Setenv("HTTPS_PROXY", "http://proxy.fixture.invalid:9090")
-	const ipBody = `{ "ip_info": {"ip": "203.0.113.8"}, "mode": "full", "data": {"score": 0.7, "token": "retained"} }`
-	var redirects atomic.Int32
-	redirect := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirects.Add(1) }))
-	defer redirect.Close()
-	requests := make(chan *http.Request, 8)
+	const ipBody = `{"ip_info":{"ip":"203.0.113.8"},"mode":"full"}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests <- r.Clone(context.Background())
-		if r.URL.Path == "/latency" {
-			if r.Method != http.MethodHead {
-				t.Errorf("latency method=%s", r.Method)
-			}
-			w.Header().Set("Location", redirect.URL)
-			w.WriteHeader(http.StatusFound)
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusNoContent)
 			return
-		}
-		body, _ := io.ReadAll(r.Body)
-		if r.Method != http.MethodPost || string(body) != "{}" || r.Header.Get("Content-Type") != "application/json" || r.URL.RawQuery != "" {
-			t.Errorf("IP request: method=%s body=%q headers=%v query=%q", r.Method, body, r.Header, r.URL.RawQuery)
 		}
 		_, _ = io.WriteString(w, ipBody)
 	}))
 	defer server.Close()
 	type dial struct{ id, network, address string }
-	dials := make(chan dial, 8)
+	dials := make(chan dial, 4)
 	m, _, _ := newProbeManager(t, func(ctx context.Context, id, network, address string) (net.Conn, error) {
 		dials <- dial{id, network, address}
 		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 	})
 	id := m.Nodes("").Items[1].ID
-	latency, err := m.Probe(context.Background(), id, "latency")
-	if err != nil || latency.Latency == nil || latency.Latency.Error != "" || latency.Latency.Milliseconds == nil || !latency.Latency.Reused || latency.Latency.Warning != "" || latency.Latency.CheckedAt.IsZero() {
-		t.Fatalf("latency=%+v error=%v", latency.Latency, err)
+	checked, err := m.Probe(context.Background(), id, "latency")
+	if err != nil || checked.Latency == nil || checked.Latency.Error != "" || checked.Latency.Milliseconds == nil {
+		t.Fatalf("latency=%+v error=%v", checked.Latency, err)
 	}
-	first, second := <-requests, <-requests
-	if first.RemoteAddr != second.RemoteAddr || len(dials) != 1 || redirects.Load() != 0 {
-		t.Fatalf("HEAD rounds did not reuse one selected connection or followed redirect: first=%s second=%s dials=%d redirects=%d", first.RemoteAddr, second.RemoteAddr, len(dials), redirects.Load())
-	}
-	assertProbeLeaseReleased(t, m)
-	if _, err := m.Probe(context.Background(), id, "latency"); err != nil {
-		t.Fatal(err)
-	}
-	<-requests
-	<-requests
-	if len(dials) != 2 {
-		t.Fatal("a later latency probe reused an earlier probe connection")
-	}
-	checked, err := m.Probe(context.Background(), id, "ip-check")
-	if err != nil || checked.IPCheck == nil || checked.IPCheck.Error != "" || string(checked.IPCheck.Data) != ipBody || checked.IPCheck.CheckedAt.IsZero() {
+	checked, err = m.Probe(context.Background(), id, "ip-check")
+	if err != nil || checked.IPCheck == nil || checked.IPCheck.Error != "" || string(checked.IPCheck.Data) != ipBody {
 		t.Fatalf("IP check=%+v error=%v", checked.IPCheck, err)
 	}
-	<-requests
-	if len(dials) != 3 {
+	if len(dials) != 2 {
 		t.Fatalf("unexpected connection count=%d", len(dials))
 	}
-	for range 3 {
+	for range 2 {
 		call := <-dials
 		if call.id != id || call.network != "tcp" || !strings.HasSuffix(call.address, ".fixture.test:80") {
 			t.Fatalf("dial bypassed selected lease: %+v", call)
@@ -157,88 +133,6 @@ func TestProbeDialFailuresAreCachedWithoutDirectFallback(t *testing.T) {
 	_, err = m.Probe(context.Background(), id, "invalid")
 	requireErrorCode(t, err, "invalid_input")
 	assertProbeLeaseReleased(t, m)
-}
-
-func TestLatencyConnectionCloseFallbackAndSecondRoundFailure(t *testing.T) {
-	for _, closeFirst := range []bool{true, false} {
-		t.Run(map[bool]string{true: "connection close fallback", false: "second round fails"}[closeFirst], func(t *testing.T) {
-			var requests atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				count := requests.Add(1)
-				if count == 1 {
-					if closeFirst {
-						w.Header().Set("Connection", "close")
-					}
-					w.WriteHeader(http.StatusServiceUnavailable)
-					return
-				}
-				if count == 2 {
-					conn, _, _ := w.(http.Hijacker).Hijack()
-					_ = conn.Close()
-					return
-				}
-				// A successful automatic retry must not hide the second
-				// round's connection failure.
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			defer server.Close()
-			m, _, _ := newProbeManager(t, func(ctx context.Context, _ string, network, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
-			})
-			result, err := m.Probe(context.Background(), m.Nodes("").Items[0].ID, "latency")
-			if err != nil || result.Latency == nil {
-				t.Fatalf("probe: %+v %v", result, err)
-			}
-			if closeFirst {
-				if result.Latency.Milliseconds == nil || result.Latency.Reused || result.Latency.Warning == "" || result.Latency.Error != "" || requests.Load() != 1 {
-					t.Fatalf("fallback result=%+v requests=%d", result.Latency, requests.Load())
-				}
-			} else if result.Latency.Error == "" || result.Latency.Milliseconds != nil {
-				t.Fatalf("first round was incorrectly used after second failed: %+v", result.Latency)
-			}
-			assertProbeLeaseReleased(t, m)
-		})
-	}
-}
-
-func TestIPCheckPreservesUpstreamErrorAndRetryAfter(t *testing.T) {
-	const body = `{"error":"rate limit exceeded","mode":"fast"}`
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Retry-After", "60")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = io.WriteString(w, body)
-	}))
-	defer server.Close()
-	m, _, _ := newProbeManager(t, func(ctx context.Context, _ string, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
-	})
-	result, err := m.Probe(context.Background(), m.Nodes("").Items[0].ID, "ip-check")
-	if err != nil || result.IPCheck == nil || string(result.IPCheck.Data) != body || !strings.Contains(result.IPCheck.Error, "rate limit exceeded") || !strings.Contains(result.IPCheck.Error, "Retry-After: 60") || requests.Load() != 1 {
-		t.Fatalf("upstream error lost or retried: %+v error=%v requests=%d", result.IPCheck, err, requests.Load())
-	}
-}
-
-func TestIPCheckRejectsInvalidSuccessfulResponses(t *testing.T) {
-	for _, body := range []string{`not json`, `{}`, `{"ip_info":{"ip":"invalid"}}`, `{"error":"upstream failed"}`} {
-		t.Run(body, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.WriteString(w, body)
-			}))
-			defer server.Close()
-			m, _, _ := newProbeManager(t, func(ctx context.Context, _ string, network, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
-			})
-			result, err := m.Probe(context.Background(), m.Nodes("").Items[0].ID, "ip-check")
-			if err != nil || result.IPCheck == nil || result.IPCheck.Error == "" {
-				t.Fatalf("malformed success accepted: %+v error=%v", result.IPCheck, err)
-			}
-			if body != "not json" && string(result.IPCheck.Data) != body {
-				t.Fatal("valid JSON was not preserved despite missing IP")
-			}
-		})
-	}
 }
 
 func TestProbeCancellationReleasesConnectionsAndCachesFailure(t *testing.T) {

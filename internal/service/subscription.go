@@ -5,11 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -17,9 +13,6 @@ import (
 	"onesocks/internal/domain"
 	"onesocks/internal/parser"
 	"onesocks/internal/store"
-	"onesocks/internal/warp"
-
-	"github.com/sagernet/sing/common/control"
 )
 
 func (m *Manager) prepare(sub store.Subscription) (store.Subscription, error) {
@@ -232,71 +225,42 @@ func (m *Manager) DeleteSubscriptions(ctx context.Context, ids []string) (int, e
 	return deleted, nil
 }
 
+// fetch runs the subscription's source and applies the result to sub,
+// returning the source warnings for the caller to surface. Self-managed
+// sources (manual imports, the WARP pool) answer with warnings only, and a
+// refresh of those just refreshes the bookkeeping. Content is parsed here so a
+// failed parse leaves the subscription untouched.
 func (m *Manager) fetch(ctx context.Context, sub *store.Subscription) ([]string, error) {
-	// Registered WARP pools hold machine-generated identities; refreshing
-	// keeps their nodes and points at the register endpoint instead.
-	if strings.HasPrefix(sub.URL, warp.PoolURL) {
-		now := time.Now().UTC()
-		sub.LastAttemptAt, sub.LastSuccessAt, sub.LastError = &now, &now, ""
-		return []string{"registered WARP identities ignore refreshes; extend the pool through the register endpoint"}, nil
-	}
-	// Manually imported content has no fetch source; a refresh only touches the
-	// timestamps and reports why the nodes cannot change.
-	if strings.HasPrefix(sub.URL, manualURLPrefix) {
-		now := time.Now().UTC()
-		sub.LastAttemptAt, sub.LastSuccessAt, sub.LastError = &now, &now, ""
-		return []string{ManualNoRefreshWarning}, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, m.options.FetchTimeout)
-	defer cancel()
-	stop := context.AfterFunc(m.ctx, cancel)
-	defer stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.URL, nil)
+	content, warnings, err := m.resolveSource(sub).fetch(ctx, sub)
 	if err != nil {
-		return nil, coded("fetch_failed", "could not create subscription request: "+err.Error())
+		return nil, err
 	}
-	req.Header.Set("User-Agent", "OneSocks/"+m.options.Version)
-	resp, err := m.client.Do(req)
-	if err == nil && resp.StatusCode == http.StatusForbidden {
-		// Some providers only serve subscriptions to recognized proxy clients.
-		_ = resp.Body.Close()
-		req = req.Clone(ctx)
-		req.Header.Set("User-Agent", "sing-box")
-		resp, err = m.client.Do(req)
+	if content == nil {
+		markRefreshed(sub, time.Now().UTC())
+		return warnings, nil
 	}
+	result, err := parser.Parse(content)
 	if err != nil {
-		return nil, coded("fetch_failed", "subscription fetch failed: "+err.Error())
+		return nil, coded("parse_failed", parseFailureMessage(err.Error(), result.Warnings))
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, coded("fetch_failed", fmt.Sprintf("subscription returned HTTP %d", resp.StatusCode))
-	}
-	// net/http negotiates and decodes gzip. Reject any encoding left over
-	// before passing the response body to the subscription parser.
-	switch strings.ToLower(resp.Header.Get("Content-Encoding")) {
-	case "", "identity":
-	default:
-		return nil, coded("fetch_failed", "unsupported subscription content encoding")
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, coded("fetch_failed", "could not read subscription body: "+err.Error())
-	}
-	result, err := parser.Parse(data)
-	if err != nil {
-		message := err.Error()
-		if len(result.Warnings) > 0 {
-			message += "; " + strings.Join(result.Warnings, "; ")
-		}
-		return nil, coded("parse_failed", message)
-	}
-	now := time.Now().UTC()
 	sub.Nodes = parser.UniqueNodes(result.Nodes)
-	sub.LastAttemptAt = &now
-	sub.LastSuccessAt = &now
-	sub.LastError = ""
-	sub.Traffic = parseSubscriptionTraffic(resp.Header.Values("Subscription-Userinfo"))
+	markRefreshed(sub, time.Now().UTC())
 	return result.Warnings, nil
+}
+
+// markRefreshed records a completed refresh: the source answered, so the
+// attempt succeeded and any previous error clears.
+func markRefreshed(sub *store.Subscription, now time.Time) {
+	sub.LastAttemptAt, sub.LastSuccessAt, sub.LastError = &now, &now, ""
+}
+
+// parseFailureMessage appends the parser warnings to the parse error the way
+// every parse_failed reply reports them.
+func parseFailureMessage(message string, warnings []string) string {
+	if len(warnings) > 0 {
+		message += "; " + strings.Join(warnings, "; ")
+	}
+	return message
 }
 
 func (m *Manager) recordFailure(s store.State, i int, err error) {
@@ -323,128 +287,4 @@ func (m *Manager) Subscriptions() []domain.SubscriptionInfo {
 		items = append(items, info(s))
 	}
 	return items
-}
-
-// Start schedules refreshes with a timer computed from the persisted last
-// attempt times instead of polling on a fixed ticker. commit wakes the
-// scheduler whenever the subscription set changes, so a subscription added or
-// rescheduled at runtime is honored immediately rather than after the current
-// sleep expires.
-func (m *Manager) Start() {
-	m.background.Go(func() {
-		for {
-			due, scheduled := m.nextDue(time.Now())
-			var timer *time.Timer
-			var timerC <-chan time.Time
-			if scheduled {
-				delay := time.Until(due)
-				if delay < time.Second {
-					// A due-now subscription is refreshed right after this wait;
-					// the clamp keeps an always-due pool from busy-looping.
-					delay = time.Second
-				}
-				timer = time.NewTimer(delay)
-				timerC = timer.C
-			}
-			select {
-			case <-m.ctx.Done():
-				if timer != nil {
-					timer.Stop()
-				}
-				return
-			case <-m.refreshWake:
-				// The schedule may have moved closer; discard the stale sleep
-				// and recompute from the newly published state.
-				if timer != nil {
-					timer.Stop()
-				}
-				continue
-			case <-timerC:
-			}
-			m.refreshDue(time.Now())
-		}
-	})
-}
-
-// wakeScheduler nudges the refresh loop after commit published a new state.
-// The send is non-blocking because the single-slot channel coalesces bursts:
-// any wake makes the loop recompute the entire schedule, so dropping extra
-// signals loses nothing.
-func (m *Manager) wakeScheduler() {
-	select {
-	case m.refreshWake <- struct{}{}:
-	default:
-	}
-}
-
-// nextDue returns the soonest refresh time across subscriptions and whether
-// there is anything to schedule. A subscription never attempted (nil
-// LastAttemptAt) is due immediately, matching refreshDue. Subscriptions whose
-// interval parses to zero (manual imports, or "0" set explicitly) never
-// schedule a refresh.
-func (m *Manager) nextDue(now time.Time) (time.Time, bool) {
-	var due time.Time
-	found := false
-	for _, sub := range m.current().Subscriptions {
-		interval, err := time.ParseDuration(sub.RefreshInterval)
-		if err != nil {
-			interval = m.options.RefreshInterval
-		}
-		if interval <= 0 {
-			continue
-		}
-		d := now
-		if sub.LastAttemptAt != nil {
-			d = sub.LastAttemptAt.Add(interval)
-		}
-		if !found || d.Before(due) {
-			due, found = d, true
-		}
-	}
-	return due, found
-}
-
-func (m *Manager) refreshDue(now time.Time) {
-	for _, sub := range m.current().Subscriptions {
-		interval, err := time.ParseDuration(sub.RefreshInterval)
-		if err != nil {
-			interval = m.options.RefreshInterval
-		}
-		if interval <= 0 {
-			continue
-		}
-		if sub.LastAttemptAt != nil && now.Sub(*sub.LastAttemptAt) < interval {
-			continue
-		}
-		if _, err := m.Refresh(m.ctx, sub.ID); err != nil && m.ctx.Err() == nil {
-			slog.Warn("subscription refresh failed", "subscription_id", sub.ID, "error", err.Error())
-		}
-	}
-}
-
-// newSubscriptionTransport carries subscription fetches; optional interface
-// binding keeps them off a TUN device alongside node traffic.
-func newSubscriptionTransport(options Options) *http.Transport {
-	transport := &http.Transport{
-		TLSHandshakeTimeout: 10 * time.Second,
-	}
-	if options.OutboundInterface != "" {
-		transport.DialContext = newBoundSubscriptionDialer(options).DialContext
-	}
-	return transport
-}
-
-func newBoundSubscriptionDialer(options Options) *net.Dialer {
-	dialer := &net.Dialer{
-		Timeout:   options.FetchTimeout,
-		KeepAlive: 30 * time.Second,
-		Control:   control.BindToInterface(control.NewDefaultInterfaceFinder(), options.OutboundInterface, -1),
-	}
-	dialer.Resolver = &net.Resolver{
-		PreferGo: true,
-		// Resolver.Dial supplies a numeric DNS server address, so this also
-		// binds DNS without recursively resolving the DNS server itself.
-		Dial: dialer.DialContext,
-	}
-	return dialer
 }

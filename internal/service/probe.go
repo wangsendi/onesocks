@@ -3,21 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/http/httptrace"
-	"strings"
-	"time"
 
 	"onesocks/internal/domain"
+	"onesocks/internal/probe"
 	"onesocks/internal/store"
-)
-
-const (
-	defaultLatencyURL = "https://cp.cloudflare.com/generate_204"
-	defaultIPCheckURL = "https://iplogs.com/v1/check"
 )
 
 type nodeDiagnostics struct {
@@ -25,6 +14,8 @@ type nodeDiagnostics struct {
 	ipCheck *domain.IPCheckResult
 	running map[string]bool
 }
+
+var _ probe.Runtime = (*Manager)(nil)
 
 // Called with m.mu held when publishing a generation. Diagnostic state is
 // keyed by node identity and persists across outbound changes.
@@ -63,8 +54,10 @@ func (m *Manager) nodeInfo(node domain.NodeInfo) domain.NodeInfo {
 	return node
 }
 
+// Probe runs one node check through internal/probe, then persists and caches
+// the verdict keyed by node identity.
 func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, error) {
-	if kind != "latency" && kind != "ip-check" {
+	if !probe.ValidKind(kind) {
 		return domain.NodeInfo{}, coded("invalid_input", "unknown node probe type")
 	}
 	m.mu.Lock()
@@ -81,30 +74,28 @@ func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, 
 		m.mu.Unlock()
 		return domain.NodeInfo{}, coded("conflict", "this node probe is already running")
 	}
-	lease, err := m.active.acquire(id)
-	if err != nil {
-		m.mu.Unlock()
-		return domain.NodeInfo{}, err
-	}
 	state.running[kind] = true
 	target := m.ipCheckURL
-	if kind == "latency" {
+	if kind == probe.KindLatency {
 		target = m.latencyURL
 	}
 	m.mu.Unlock()
 
-	latency, ipCheck := m.runProbe(ctx, lease, kind, target)
+	latency, ipCheck, err := m.runProbe(ctx, id, kind, target)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(state.running, kind)
+	if err != nil {
+		return domain.NodeInfo{}, err
+	}
 	if m.diagnostics[id] == nil {
 		return domain.NodeInfo{}, coded("not_found", "node was removed during the probe")
 	}
 	if err := m.store.RecordProbe(m.ctx, id, store.Diagnostics{Latency: latency, IPCheck: ipCheck}); err != nil {
 		return domain.NodeInfo{}, coded("storage_failed", "could not persist node probe: "+err.Error())
 	}
-	if kind == "latency" {
+	if kind == probe.KindLatency {
 		state.latency = latency
 	} else {
 		state.ipCheck = ipCheck
@@ -117,126 +108,24 @@ func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, 
 	return domain.NodeInfo{}, coded("not_found", "node not found")
 }
 
-func (m *Manager) runProbe(ctx context.Context, lease domain.Lease, kind, target string) (*domain.LatencyResult, *domain.IPCheckResult) {
-	defer lease.Close()
-	timeout := 40 * time.Second
-	if kind == "latency" {
-		timeout = 5 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+// runProbe ties the check to the service lifetime so closing the manager
+// cancels in-flight probes even when the caller's context outlives it.
+func (m *Manager) runProbe(ctx context.Context, id, kind, target string) (*domain.LatencyResult, *domain.IPCheckResult, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(m.ctx, cancel)
 	defer stop()
-	// Proxy is nil and DialContext is always the selected lease. There is no
-	// environment-proxy or direct-dial fallback, including for HTTPS.
-	transport := &http.Transport{DialContext: lease.DialContext, DisableKeepAlives: kind != "latency"}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	if kind == "latency" {
-		result := checkLatency(ctx, client, target)
-		return &result, nil
-	}
-	result := checkIP(ctx, client, target)
-	return nil, &result
+	return probe.Run(ctx, m, id, kind, target)
 }
 
-func checkLatency(ctx context.Context, client *http.Client, target string) domain.LatencyResult {
-	result := domain.LatencyResult{}
-	var first time.Duration
-	for round := 0; round < 2; round++ {
-		reused := false
-		connections := 0
-		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
-			reused = info.Reused
-			connections++
-		}}
-		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodHead, target, nil)
-		if err != nil {
-			result.Error = err.Error()
-			break
-		}
-		start := time.Now()
-		response, err := client.Do(req)
-		elapsed := time.Since(start)
-		if err != nil {
-			result.Error = err.Error()
-			break
-		}
-		_ = response.Body.Close()
-		if round == 1 && connections > 1 {
-			// net/http may replay HEAD on a fresh connection after a reused
-			// connection fails. That retry must not hide a failed second round.
-			result.Error = "second latency request failed on the reused connection"
-			break
-		}
-		if round == 0 {
-			first = elapsed
-			if response.Close {
-				milliseconds := first.Milliseconds()
-				result.Milliseconds = &milliseconds
-				result.Warning = "server did not reuse the connection; latency includes connection setup"
-				break
-			}
-			continue
-		}
-		result.Reused = reused
-		if !reused {
-			elapsed = first
-			result.Warning = "server did not reuse the connection; latency includes connection setup"
-		}
-		milliseconds := elapsed.Milliseconds()
-		result.Milliseconds = &milliseconds
+// AcquireNode pins the active runtime generation for one node. It implements
+// probe.Runtime, letting the probe package dial nodes without importing this
+// package.
+func (m *Manager) AcquireNode(_ context.Context, id string) (domain.Lease, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.closed {
+		return nil, coded("closed", "service closed")
 	}
-	result.CheckedAt = time.Now().UTC()
-	return result
-}
-
-func checkIP(ctx context.Context, client *http.Client, target string) (result domain.IPCheckResult) {
-	defer func() { result.CheckedAt = time.Now().UTC() }()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader("{}"))
-	if err != nil {
-		result.Error = err.Error()
-		return result
-	}
-	req.Header.Set("Content-Type", "application/json")
-	response, err := client.Do(req)
-	if err != nil {
-		result.Error = err.Error()
-		return result
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		result.Error = err.Error()
-		return result
-	}
-	if json.Valid(body) {
-		result.Data = body
-	}
-	if response.StatusCode != http.StatusOK {
-		result.Error = fmt.Sprintf("IP check returned HTTP %d", response.StatusCode)
-		if detail := strings.TrimSpace(string(body)); detail != "" {
-			result.Error += ": " + detail
-		}
-		if retry := response.Header.Get("Retry-After"); retry != "" {
-			result.Error += "; Retry-After: " + retry
-		}
-	} else if result.Data == nil {
-		result.Error = "IP check returned invalid JSON"
-	} else {
-		var data struct {
-			IPInfo struct {
-				IP string `json:"ip"`
-			} `json:"ip_info"`
-		}
-		if err := json.Unmarshal(result.Data, &data); err != nil || net.ParseIP(data.IPInfo.IP) == nil {
-			result.Error = "IP check response did not include a valid ip_info.ip"
-		}
-	}
-	return result
+	return m.active.acquire(id)
 }
