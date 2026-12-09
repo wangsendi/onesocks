@@ -46,6 +46,10 @@ go.work.sum
 /frontend/node_modules/
 /internal/webui/dist/
 
+# Local agent/tooling state
+.claude/
+/.playwright-cli/
+
 # Local development notes
 /docs/
 
