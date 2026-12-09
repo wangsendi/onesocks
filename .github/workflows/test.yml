@@ -28,7 +28,7 @@ jobs:
         run: go test -count=1 -tags with_utls,with_gvisor ./internal/engine/... ./internal/parser/ ./internal/service/ ./internal/integration/
       # The untagged full run includes internal/webui, whose go:embed needs the
       # frontend build output; build it first (mirrors the release workflow).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
