@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import type { Lang } from "../i18n";
 import { useStore } from "../store";
 import type { PageName } from "../store";
-import { duration } from "../utils";
+import { formatUptime } from "../utils";
 import NodesPage from "./NodesPage";
 import SubscriptionsPage from "./SubscriptionsPage";
 
@@ -66,7 +66,7 @@ export default function Shell() {
           <Badge status={dot} text={<Typography.Text type="secondary" style={{ fontSize: 12 }}>{stateText}</Typography.Text>} />
           {status && (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {duration(status.uptime_seconds)}
+              {formatUptime(status.uptime_seconds)}
             </Typography.Text>
           )}
           <Flex align="center" gap={8} style={{ marginInlineStart: "auto" }}>

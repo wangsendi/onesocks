@@ -2,6 +2,14 @@ import { intlLocale, t } from "./i18n";
 import type { StoreState } from "./store";
 import type { IPCheckResult, IPInfo, IPReport, LatencyResult, NodeInfo } from "./types";
 
+// Uptime renders as a running clock (00:00:00 style, hours uncapped) —
+// terser and unambiguous next to the service state pill.
+export function formatUptime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+}
+
 export function duration(seconds: number): string {
   const minutes = Math.floor(Math.max(0, seconds) / 60);
   if (minutes < 1) return t("duration.underMinute");
