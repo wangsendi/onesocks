@@ -58,23 +58,26 @@ export function StatStrip({ children }: { children: ReactNode }) {
   );
 }
 
-// The batch action bar: one tinted row with the selection count followed by the
-// actions that apply to the selected rows. It adds one slim row under the
-// toolbar; the tables hand its height back through the *_BATCH scroll budgets
-// so the pinned pagination never overflows the viewport.
+// The batch action bar: a floating pill centered above the page bottom. It
+// appears over the content instead of occupying a row — selection appearing
+// must never shift the table layout.
 export function BatchBar({ count, children }: { count: number; children: ReactNode }) {
   const { token } = theme.useToken();
   return (
     <Flex
-      wrap
-      gap={8}
+      gap={10}
       align="center"
       style={{
-        margin: "12px 0 10px",
-        padding: "4px 12px",
+        position: "fixed",
+        bottom: 28,
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: token.zIndexPopupBase + 20,
+        padding: "8px 16px",
         borderRadius: token.borderRadiusLG,
-        background: token.colorInfoBg,
-        border: "1px solid " + token.colorInfoBorder,
+        background: token.colorBgElevated,
+        border: "1px solid " + token.colorBorderSecondary,
+        boxShadow: token.boxShadowSecondary,
       }}
     >
       <Typography.Text strong style={{ fontSize: 13, marginInlineEnd: 4 }}>
