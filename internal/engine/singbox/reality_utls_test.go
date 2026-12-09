@@ -34,7 +34,7 @@ func TestParsedRealityConfigurationBuilds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := New(context.Background(), []engine.Node{{ID: "reality", Outbound: parsed.Nodes[0].Outbound}})
+			client, err := NewWithOptions(context.Background(), []engine.Node{{ID: "reality", Outbound: parsed.Nodes[0].Outbound}}, Options{})
 			if err != nil {
 				t.Fatalf("parser Reality output rejected by actual sing-box configuration: %v", err)
 			}
