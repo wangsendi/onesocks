@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -74,5 +75,41 @@ func TestPortRangeList(t *testing.T) {
 		if _, err := portRangeList(bad); err == nil {
 			t.Fatalf("expected error for %q", bad)
 		}
+	}
+}
+
+func TestMixedDocumentImport(t *testing.T) {
+	// Share links and provider proxy lines in one paste: every recognizable
+	// entry imports, the junk line becomes a warning.
+	doc := "vless://0e48d5ea-4693-4a24-a111-3ea1b9c5e9d4@example.com:443?sni=example.com#vl\n" +
+		"socks5://u:p@10.0.0.8:1080#sk\n" +
+		"1.2.3.4:8080:user:pass\n" +
+		"this-line-is-garbage\n" +
+		"# comment"
+	result, err := Parse([]byte(doc))
+	if err != nil || len(result.Nodes) != 3 {
+		t.Fatalf("nodes=%d err=%v warnings=%v", len(result.Nodes), err, result.Warnings)
+	}
+	types := map[string]bool{}
+	for _, node := range result.Nodes {
+		var got map[string]any
+		if json.Unmarshal(node.Outbound, &got) != nil {
+			t.Fatal("bad outbound")
+		}
+		types[got["type"].(string)] = true
+	}
+	if !types["vless"] || !types["socks"] || !types["http"] {
+		t.Fatalf("mixed types incomplete: %v", types)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "entry 4") {
+		t.Fatalf("expected one warning for the junk line: %v", result.Warnings)
+	}
+
+	// A Clash document whose YAML is broken still salvages the URI lines
+	// instead of failing the whole paste.
+	broken := "proxies: [\n  this is not: valid: yaml\n]\n" + "ss://YWVzLTEyOC1nY206cHc@example.org:443#salvaged\n"
+	result, err = Parse([]byte(broken))
+	if err != nil || len(result.Nodes) != 1 {
+		t.Fatalf("salvage nodes=%d err=%v warnings=%v", len(result.Nodes), err, result.Warnings)
 	}
 }

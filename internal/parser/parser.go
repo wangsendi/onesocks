@@ -43,27 +43,67 @@ func Parse(data []byte) (domain.ParseResult, error) {
 		return parseJSON(data)
 	}
 	lines := splitLines(data)
-	first := true
+	firstLine := firstSignificantLine(lines)
 	ignored := map[string]int{}
+	var docResult domain.ParseResult
+	var docErr error
+	fallback := false
+	// Documents that open with something other than a link stay in the
+	// single-format dispatch — but when that format yields no nodes, a mixed
+	// document may still hold URI or proxy-list lines, so parsing falls back
+	// to the per-line loop below instead of failing outright.
+	if firstLine != "" && !hasURIScheme(firstLine) {
+		docResult, docErr = dispatchDocument(data, lines, firstLine)
+		if len(docResult.Nodes) > 0 {
+			return docResult, nil
+		}
+		fallback = true
+	}
 	for i, line := range lines {
+		raw := line
 		line = strings.TrimSpace(line)
 		if line == "" || isComment(line) {
 			continue
 		}
-		if first && !hasURIScheme(line) {
-			return dispatchDocument(data, lines, line)
+		// A failed document parse means this is probably a config file, not
+		// a paste; only top-level lines are importable candidates there,
+		// because YAML embeds arbitrary values (URLs included) on indented
+		// lines and mistaking those for entries would misparse the file.
+		if fallback && len(raw) > 0 && (raw[0] == ' ' || raw[0] == '\t') {
+			continue
 		}
-		first = false
 		n, unconsumed, err := parseURI(line)
+		if err != nil {
+			// Mixed documents carry provider proxy lists between share links;
+			// a line that fails as a URI still counts when it parses as one.
+			if alt, altErr := proxyListEntry(line); altErr == nil {
+				n, unconsumed, err = alt, nil, nil
+			}
+		}
 		appendNode(&result, n, err, i)
 		for _, key := range unconsumed {
 			ignored[key]++
 		}
 	}
+	if len(result.Nodes) == 0 && docErr != nil {
+		return docResult, docErr
+	}
 	for _, key := range slices.Sorted(maps.Keys(ignored)) {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("ignored URI parameter %q on %d entries", key, ignored[key]))
 	}
 	return finish(result)
+}
+
+// firstSignificantLine returns the first non-empty, non-comment line.
+func firstSignificantLine(lines []string) string {
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || isComment(line) {
+			continue
+		}
+		return line
+	}
+	return ""
 }
 
 // documentFormats routes a non-URI document by its first significant line,
