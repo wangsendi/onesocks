@@ -1,7 +1,7 @@
 import { DownOutlined, SearchOutlined } from "@ant-design/icons";
 import { Badge, Button, Dropdown, Empty, Flex, Input, InputNumber, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
 import type { TableProps } from "antd";
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { theme } from "antd";
 import { countryOptions, exportNodes, extraFilterKeys, filterOptions, filteredNodes, sortOptions } from "../nodes";
 import { probeFiltered, probeIds } from "../probes";
@@ -13,11 +13,11 @@ import {
   LabeledField,
   ListCard,
   NodeMetricCell,
-  NODES_TABLE_SCROLL_X,
   NODES_TABLE_SCROLL_Y,
   NODES_TABLE_SCROLL_Y_BATCH,
   PageShell,
   ProtocolTag,
+  ResizableTitle,
   StatStrip,
   Toolbar,
 } from "./ui";
@@ -32,6 +32,11 @@ function probeStatusOptions() {
   ];
 }
 
+const NODE_WIDTHS_KEY = "onesocks.nodeColumnWidths";
+const DEFAULT_NODE_COLUMN_WIDTHS: Record<string, number> = {
+  node: 240, protocol: 120, subscription: 170, ip: 150, region: 170, latency: 110, score: 110, actions: 90,
+};
+
 export default function NodesPage() {
   const state = useStore();
   const { token } = theme.useToken();
@@ -44,6 +49,19 @@ export default function NodesPage() {
   const advanced = extraFilterKeys.filter((key) => filters[key] !== "").length;
   const anyFilter = Object.values(filters).some((value) => value !== "");
     const probeLocked = Boolean(state.batch) || Object.keys(state.probes).length > 0;
+  // Resizable columns: widths persist per browser so the table is arranged
+  // once. Defaults are the designed budgets; dragging updates state and
+  // localStorage, and scroll.x follows the sum.
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => {
+    try {
+      return { ...DEFAULT_NODE_COLUMN_WIDTHS, ...JSON.parse(localStorage.getItem(NODE_WIDTHS_KEY) ?? "{}") };
+    } catch {
+      return { ...DEFAULT_NODE_COLUMN_WIDTHS };
+    }
+  });
+  const onColumnResize = (key: string) => (_e: SyntheticEvent, { size }: { size: { width: number; height: number } }) => {
+    setColumnWidths((prev) => ({ ...prev, [key]: Math.max(72, size.width) }));
+  };
   // Which enable/disable batch call is in flight, so only the pressed button
   // spins while the store keeps the rows optimistically updated.
   const [pendingEnable, setPendingEnable] = useState<null | "enable" | "disable">(null);
@@ -63,7 +81,7 @@ export default function NodesPage() {
     {
       title: t("col.node"),
       key: "node",
-      width: 220,
+      width: columnWidths.node ?? 240,
       ellipsis: true,
       render: (_, node) => (
         <Typography.Text strong type={node.enabled ? undefined : "secondary"} ellipsis={{ tooltip: nodeName(state, node) }} style={oneLine}>
@@ -71,11 +89,11 @@ export default function NodesPage() {
         </Typography.Text>
       ),
     },
-    { title: t("col.protocol"), key: "protocol", width: 90, render: (_, node) => <ProtocolTag label={node.protocol.toUpperCase()} /> },
+    { title: t("col.protocol"), key: "protocol", width: columnWidths.protocol ?? 120, render: (_, node) => <ProtocolTag label={node.protocol.toUpperCase()} /> },
     {
       title: t("col.subscription"),
       key: "subscription",
-      width: 160,
+      width: columnWidths.subscription ?? 170,
       ellipsis: true,
       render: (_, node) => (
         <Typography.Text type="secondary" ellipsis={{ tooltip: sourceName(state, node.subscription_id) }} style={oneLine}>
@@ -86,7 +104,7 @@ export default function NodesPage() {
     {
       title: t("col.ip"),
       key: "ip",
-      width: 136,
+      width: columnWidths.ip ?? 150,
       ellipsis: true,
       render: (_, node) => (
         <Typography.Text code style={{ fontSize: 13 }}>
@@ -97,7 +115,7 @@ export default function NodesPage() {
     {
       title: t("col.region"),
       key: "region",
-      width: 160,
+      width: columnWidths.region ?? 170,
       ellipsis: true,
       render: (_, node) => {
         const info = ipReport(node)?.ip_info;
@@ -109,8 +127,8 @@ export default function NodesPage() {
         );
       },
     },
-    { title: t("col.latency"), key: "latency", width: 104, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="latency" /> },
-    { title: t("col.score"), key: "score", width: 100, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="ip-check" /> },
+    { title: t("col.latency"), key: "latency", width: columnWidths.latency ?? 110, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="latency" /> },
+    { title: t("col.score"), key: "score", width: columnWidths.score ?? 110, align: "right", ellipsis: true, render: (_, node) => <NodeMetricCell state={state} node={node} kind="ip-check" /> },
     {
       title: t("col.enabled"),
       key: "enabled",
@@ -132,7 +150,7 @@ export default function NodesPage() {
     {
       title: t("col.actions"),
       key: "actions",
-      width: 90,
+      width: columnWidths.actions ?? 90,
       align: "right",
       // Connect and Details opened the same dialog on different tabs; one
       // entry point is enough, the tabs live inside.
@@ -143,6 +161,13 @@ export default function NodesPage() {
       ),
     },
   ];
+  const resizableColumns = columns.map((column) => ({
+    ...column,
+    onHeaderCell: () => ({
+      width: columnWidths[String(column.key)] ?? DEFAULT_NODE_COLUMN_WIDTHS[String(column.key)] ?? 120,
+      onResize: onColumnResize(String(column.key)),
+    }),
+  })) as TableProps<NodeInfo>["columns"];
 
   return (
     <PageShell label={t("nav.nodes")}>
@@ -285,7 +310,8 @@ export default function NodesPage() {
           size="middle"
           rowKey="id"
           tableLayout="fixed"
-          scroll={{ x: NODES_TABLE_SCROLL_X, y: selected.length ? NODES_TABLE_SCROLL_Y_BATCH : NODES_TABLE_SCROLL_Y }}
+          components={{ header: { cell: ResizableTitle } }}
+          scroll={{ x: Object.values(columnWidths).reduce((sum, w) => sum + w, 0), y: selected.length ? NODES_TABLE_SCROLL_Y_BATCH : NODES_TABLE_SCROLL_Y }}
           rowSelection={{
             // Selection lives in the store and is keyed by node id, so it
             // survives pagination, filters and page switches; rows that leave
@@ -295,7 +321,7 @@ export default function NodesPage() {
             preserveSelectedRowKeys: true,
             onChange: (keys) => useStore.getState().setNodeSelection(keys.map(String)),
           }}
-          columns={columns}
+          columns={resizableColumns}
           dataSource={filtered}
           loading={state.loading}
           locale={{

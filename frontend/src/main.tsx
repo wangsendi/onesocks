@@ -4,6 +4,7 @@ import zhCN from "antd/locale/zh_CN";
 import { createRoot } from "react-dom/client";
 import Root from "./App";
 import { useStore } from "./store";
+import "react-resizable/css/styles.css";
 import "./app.css";
 
 // The palette follows the original onesocks page: a calm paper background with

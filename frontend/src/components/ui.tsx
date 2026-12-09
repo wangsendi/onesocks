@@ -1,6 +1,7 @@
+import { Resizable as ResizableLib } from "react-resizable";
 import { Flex, Tooltip, Typography, theme } from "antd";
 import type { FlexProps } from "antd";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, FC, ReactElement, ReactNode, SyntheticEvent, ThHTMLAttributes } from "react";
 import { intlLocale, t } from "../i18n";
 import type { StoreState } from "../store";
 import type { NodeInfo, ProbeKind, SubscriptionInfo } from "../types";
@@ -85,6 +86,40 @@ export function BatchBar({ count, children }: { count: number; children: ReactNo
       </Typography.Text>
       {children}
     </Flex>
+  );
+}
+
+// Table header cell wrapping react-resizable for user-adjustable column
+// widths; columns without a width render as a plain th.
+type ResizableTitleProps = ThHTMLAttributes<HTMLTableCellElement> & {
+  width?: number;
+  onResize: (e: SyntheticEvent, data: { size: { width: number; height: number } }) => void;
+};
+
+// react-resizable ships react-18-era typings; pin the surface we use so the
+// component stays JSX-usable under react 19.
+const Resizable = ResizableLib as unknown as FC<{
+  children?: ReactNode;
+  width: number;
+  height: number;
+  handle: ReactElement;
+  onResize: (e: SyntheticEvent, data: { size: { width: number; height: number } }) => void;
+  draggableOpts?: { enableUserSelectHack?: boolean };
+}>;
+
+export function ResizableTitle(props: ResizableTitleProps) {
+  const { onResize, width, ...rest } = props;
+  if (!width) return <th {...rest} />;
+  return (
+    <Resizable
+      width={width}
+      height={0}
+      handle={<span className="react-resizable-handle" onClick={(e) => e.stopPropagation()} />}
+      onResize={onResize}
+      draggableOpts={{ enableUserSelectHack: false }}
+    >
+      <th {...rest} />
+    </Resizable>
   );
 }
 

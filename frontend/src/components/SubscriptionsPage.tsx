@@ -1,6 +1,6 @@
 import { Button, Empty, Modal, Space, Table, Typography } from "antd";
 import type { TableProps } from "antd";
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { t } from "../i18n";
 import { useStore } from "../store";
 import type { SubscriptionInfo } from "../types";
@@ -9,10 +9,10 @@ import {
   BatchBar,
   ListCard,
   PageShell,
-  SUBSCRIPTIONS_TABLE_SCROLL_X,
   SUBSCRIPTIONS_TABLE_SCROLL_Y,
   SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH,
   SubscriptionSyncCell,
+  ResizableTitle,
   SubscriptionTrafficCell,
   Toolbar,
 } from "./ui";
@@ -23,6 +23,10 @@ const CONFIRM_NAME_LIMIT = 5;
 
 // The subscriptions table keeps its pager in component state: the store's
 // nodePage belongs to the nodes table and the store semantics stay untouched.
+const DEFAULT_SUB_COLUMN_WIDTHS: Record<string, number> = {
+  name: 140, url: 260, count: 64, traffic: 300, sync: 200, actions: 180,
+};
+
 export default function SubscriptionsPage() {
   const state = useStore();
   const [page, setPage] = useState(1);
@@ -58,11 +62,22 @@ export default function SubscriptionsPage() {
   const confirmShown = confirmSubs.slice(0, CONFIRM_NAME_LIMIT);
   const confirmRest = Math.max(0, confirmSubs.length - confirmShown.length);
 
+  const SUB_WIDTHS_KEY = "onesocks.subColumnWidths";
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => {
+    try {
+      return { ...DEFAULT_SUB_COLUMN_WIDTHS, ...JSON.parse(localStorage.getItem(SUB_WIDTHS_KEY) ?? "{}") };
+    } catch {
+      return { ...DEFAULT_SUB_COLUMN_WIDTHS };
+    }
+  });
+  const onColumnResize = (key: string) => (_e: SyntheticEvent, { size }: { size: { width: number; height: number } }) => {
+    setColumnWidths((prev) => ({ ...prev, [key]: Math.max(72, size.width) }));
+  };
   const columns: TableProps<SubscriptionInfo>["columns"] = [
     {
       title: t("sub.col.name"),
       key: "name",
-      width: 140,
+      width: columnWidths.name ?? 140,
       ellipsis: true,
       render: (_, subscription) => (
         <Typography.Text strong ellipsis={{ tooltip: subscription.name }} style={{ maxWidth: "100%" }}>
@@ -73,7 +88,7 @@ export default function SubscriptionsPage() {
     {
       title: t("sub.col.url"),
       key: "url",
-      width: 260,
+      width: columnWidths.url ?? 260,
       ellipsis: true,
       render: (_, subscription) => {
         // Manual imports carry a "manual:<id>" pseudo URL that means nothing to
@@ -96,21 +111,21 @@ export default function SubscriptionsPage() {
     {
       title: t("sub.col.traffic"),
       key: "traffic",
-      width: 300,
+      width: columnWidths.traffic ?? 300,
       ellipsis: true,
       render: (_, subscription) => <SubscriptionTrafficCell subscription={subscription} />,
     },
     {
       title: t("sub.col.sync"),
       key: "sync",
-      width: 200,
+      width: columnWidths.sync ?? 200,
       ellipsis: true,
       render: (_, subscription) => <SubscriptionSyncCell subscription={subscription} />,
     },
     {
       title: t("col.actions"),
       key: "actions",
-      width: 180,
+      width: columnWidths.actions ?? 180,
       align: "right",
       render: (_, subscription) => (
         <Space size={4}>
@@ -134,6 +149,13 @@ export default function SubscriptionsPage() {
       ),
     },
   ];
+  const resizableColumns = columns.map((column) => ({
+    ...column,
+    onHeaderCell: () => ({
+      width: columnWidths[String(column.key)] ?? DEFAULT_SUB_COLUMN_WIDTHS[String(column.key)] ?? 120,
+      onResize: onColumnResize(String(column.key)),
+    }),
+  })) as TableProps<SubscriptionInfo>["columns"];
 
   return (
     <PageShell label={t("nav.subscriptions")}>
@@ -170,7 +192,8 @@ export default function SubscriptionsPage() {
           size="middle"
           rowKey="id"
           tableLayout="fixed"
-          scroll={{ x: SUBSCRIPTIONS_TABLE_SCROLL_X, y: selected.length ? SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH : SUBSCRIPTIONS_TABLE_SCROLL_Y }}
+          components={{ header: { cell: ResizableTitle } }}
+          scroll={{ x: Object.values(columnWidths).reduce((sum, w) => sum + w, 0), y: selected.length ? SUBSCRIPTIONS_TABLE_SCROLL_Y_BATCH : SUBSCRIPTIONS_TABLE_SCROLL_Y }}
           rowSelection={{
             // Selection lives in the store and is keyed by subscription id, so
             // it survives pagination and page switches; rows that disappear
@@ -180,7 +203,7 @@ export default function SubscriptionsPage() {
             preserveSelectedRowKeys: true,
             onChange: (keys) => useStore.getState().setSubSelection(keys.map(String)),
           }}
-          columns={columns}
+          columns={resizableColumns}
           dataSource={state.subscriptions}
           loading={state.loading}
           locale={{

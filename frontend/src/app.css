@@ -22,3 +22,9 @@ body {
   color: #fff;
   background: #537a48;
 }
+
+/* Column drag handle feedback (used by ResizableHeaderCell). */
+th:hover .column-resize-handle {
+  background: var(--ant-color-primary-border, #91dca2);
+  opacity: 0.35;
+}
