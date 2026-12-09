@@ -55,3 +55,4 @@ go.work.sum
 
 # Application logs
 *.log
+/ARCHITECTURE.md
