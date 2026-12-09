@@ -30,6 +30,8 @@ export const modalsZh = {
 
   "warp.title": "注册 WARP 节点",
   "warp.ok": "注册并导入",
+  "warp.name": "订阅名称",
+  "warp.nameRequired": "请输入订阅名称",
   "warp.count": "注册数量",
   "warp.countRequired": "请输入注册数量",
   "warp.help": "通过 Cloudflare 公开注册接口批量创建 WARP 身份，自动并入「WARP」订阅；已有节点会保留并顺延编号。",
@@ -65,6 +67,8 @@ export const modalsEn: Record<keyof typeof modalsZh, string> = {
 
   "warp.title": "Register WARP nodes",
   "warp.ok": "Register and import",
+  "warp.name": "Subscription name",
+  "warp.nameRequired": "Enter a subscription name",
   "warp.count": "Count to register",
   "warp.countRequired": "Enter a count to register",
   "warp.help": "Creates WARP identities in bulk through the public Cloudflare API and imports them into the “WARP” subscription; existing nodes are kept and numbering continues.",

@@ -30,7 +30,7 @@ func TestRegisterWARPExtendsTheManagedPool(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Close() })
 
-	result, err := m.RegisterWARP(context.Background(), 2)
+	result, err := m.RegisterWARP(context.Background(), 2, "")
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestRegisterWARPExtendsTheManagedPool(t *testing.T) {
 	}
 
 	// A second call extends the same pool instead of replacing it.
-	extended, err := m.RegisterWARP(context.Background(), 1)
+	extended, err := m.RegisterWARP(context.Background(), 1, "")
 	if err != nil || extended.Subscription.NodeCount != 3 {
 		t.Fatalf("extend: %v count=%d", err, extended.Subscription.NodeCount)
 	}
@@ -69,10 +69,10 @@ func TestRegisterWARPExtendsTheManagedPool(t *testing.T) {
 	if !found {
 		t.Fatalf("refresh warnings missing the pool notice: %v", refreshed.Warnings)
 	}
-	if _, err := m.RegisterWARP(context.Background(), 0); err == nil {
+	if _, err := m.RegisterWARP(context.Background(), 0, ""); err == nil {
 		t.Fatal("a zero count was accepted")
 	}
-	if _, err := m.RegisterWARP(context.Background(), warp.MaxPerCall+1); err == nil {
+	if _, err := m.RegisterWARP(context.Background(), warp.MaxPerCall+1, ""); err == nil {
 		t.Fatal("an oversized count was accepted")
 	}
 }

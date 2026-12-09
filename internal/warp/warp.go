@@ -29,6 +29,9 @@ const DefaultAPIURL = "https://api.cloudflareclient.com/v0a2158/reg"
 // subscriptions are managed by registration instead of network fetches.
 const PoolURL = "warp://pool"
 
+// DefaultName names the pool subscription created by the first registration.
+const DefaultName = "WARP"
+
 // PeerFallback is the WARP peer applied when a profile omits an endpoint.
 // The anycast IP is used directly instead of the engage.cloudflareclient.com
 // name: WireGuard needs no DNS, and a domain endpoint breaks wherever a

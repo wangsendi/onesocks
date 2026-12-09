@@ -163,7 +163,7 @@ export interface DialogState {
   submitSubscription(input: { name: string; url: string; interval: string; advancedOpen: boolean }): void;
   submitImport(input: { name: string; content: string }): void;
   submitDelete(): void;
-  submitWarp(count: number): void;
+  submitWarp(count: number, name: string): void;
   refreshSubscription(subscription: SubscriptionInfo): void;
   mutate(args: MutateArgs): Promise<void>;
 }

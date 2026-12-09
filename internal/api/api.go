@@ -26,7 +26,7 @@ type Service interface {
 	Refresh(context.Context, string) (domain.MutationResult, error)
 	Delete(context.Context, string) error
 	Probe(context.Context, string, string) (domain.NodeInfo, error)
-	RegisterWARP(context.Context, int) (domain.MutationResult, error)
+	RegisterWARP(context.Context, int, string) (domain.MutationResult, error)
 	Status() domain.Status
 }
 
@@ -139,12 +139,13 @@ func (h *handler) importContent(c *gin.Context) {
 
 func (h *handler) registerWARP(c *gin.Context) {
 	var input struct {
-		Count int `json:"count"`
+		Count int    `json:"count"`
+		Name  string `json:"name"`
 	}
 	if !decode(c, &input) {
 		return
 	}
-	result, err := h.service.RegisterWARP(c.Request.Context(), input.Count)
+	result, err := h.service.RegisterWARP(c.Request.Context(), input.Count, input.Name)
 	respond(c, http.StatusOK, result, err)
 }
 

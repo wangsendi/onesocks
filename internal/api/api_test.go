@@ -94,7 +94,7 @@ func (f *fakeService) Delete(ctx context.Context, id string) error {
 	f.lastID = id
 	return f.err
 }
-func (f *fakeService) RegisterWARP(ctx context.Context, count int) (domain.MutationResult, error) {
+func (f *fakeService) RegisterWARP(ctx context.Context, count int, name string) (domain.MutationResult, error) {
 	f.lastContext = ctx
 	return domain.MutationResult{Subscription: domain.SubscriptionInfo{ID: "s_warp", NodeCount: count}}, f.err
 }
