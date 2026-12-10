@@ -1,14 +1,15 @@
-import { DownOutlined, SearchOutlined } from "@ant-design/icons";
-import { Badge, Button, Dropdown, Empty, Flex, Input, InputNumber, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
+import { DownOutlined, LinkOutlined, SearchOutlined } from "@ant-design/icons";
+import { Badge, Button, Dropdown, Empty, Flex, Input, InputNumber, Modal, Popover, Select, Space, Switch, Table, Tooltip, Typography } from "antd";
 import type { TableProps } from "antd";
 import { useState, type SyntheticEvent } from "react";
 import { theme } from "antd";
-import { countryOptions, exportNodes, extraFilterKeys, filterOptions, filteredNodes } from "../nodes";
+import { countryOptions, detourBroken, detourChainText, exportNodes, extraFilterKeys, filterOptions, filteredNodes } from "../nodes";
 import { probeFiltered, probeIds } from "../probes";
 import { useStore } from "../store";
 import type { NodeInfo } from "../types";
 import { countryName, ipReport, nodeLatency, nodeName, nodeScore, sourceName } from "../utils";
 import {
+  DetourSelect,
   SelectionBar,
   LabeledField,
   ListCard,
@@ -64,6 +65,10 @@ export default function NodesPage() {
   // Which enable/disable batch call is in flight, so only the pressed button
   // spins while the store keeps the rows optimistically updated.
   const [pendingEnable, setPendingEnable] = useState<null | "enable" | "disable">(null);
+  // The batch 前置 modal and its in-flight call, tracked the same way.
+  const [pendingDetour, setPendingDetour] = useState<null | "set" | "clear">(null);
+  const [detourOpen, setDetourOpen] = useState(false);
+  const [detourPick, setDetourPick] = useState("");
 
   const applyEnabled = async (enabled: boolean) => {
     const ids = state.nodeSelection;
@@ -73,6 +78,24 @@ export default function NodesPage() {
     setPendingEnable(null);
     // Keep the selection when the call failed so the batch can be retried.
     if (ok) useStore.getState().clearNodeSelection();
+  };
+
+  const closeDetourModal = () => {
+    setDetourOpen(false);
+    setDetourPick("");
+  };
+
+  const applyDetour = async (target: string) => {
+    const ids = state.nodeSelection;
+    if (!ids.length || pendingDetour !== null) return;
+    setPendingDetour(target ? "set" : "clear");
+    const ok = await useStore.getState().setNodesDetour(ids, target);
+    setPendingDetour(null);
+    // Keep the selection when the call failed so the batch can be retried.
+    if (ok) {
+      useStore.getState().clearNodeSelection();
+      closeDetourModal();
+    }
   };
 
   const oneLine = { minWidth: 0, whiteSpace: "nowrap" as const };
@@ -91,7 +114,25 @@ export default function NodesPage() {
         </Typography.Text>
       ),
     },
-    { title: t("col.protocol"), key: "protocol", width: columnWidths.protocol ?? 120, render: (_, node) => <ProtocolTag label={node.protocol.toUpperCase()} /> },
+    {
+      title: t("col.protocol"),
+      key: "protocol",
+      width: columnWidths.protocol ?? 120,
+      render: (_, node) => {
+        const broken = detourBroken(state, node);
+        const tip = broken ? t("chain.unavailableShort") : t("chain.tooltip", { chain: detourChainText(state, node) });
+        return (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+            <ProtocolTag label={node.protocol.toUpperCase()} />
+            {node.detour && (
+              <Tooltip title={tip}>
+                <LinkOutlined aria-label={tip} style={{ color: broken ? token.colorWarning : token.colorTextSecondary, fontSize: 12 }} />
+              </Tooltip>
+            )}
+          </span>
+        );
+      },
+    },
     {
       title: t("col.subscription"),
       key: "subscription",
@@ -279,6 +320,17 @@ export default function NodesPage() {
           <Button size="small" loading={pendingEnable === "disable"} disabled={pendingEnable !== null || state.busy} onClick={() => void applyEnabled(false)}>
             {t("batch.disable")}
           </Button>
+          <Button size="small" disabled={pendingEnable !== null || pendingDetour !== null || state.busy} onClick={() => setDetourOpen(true)}>
+            {t("chain.set")}
+          </Button>
+          <Button
+            size="small"
+            loading={pendingDetour === "clear"}
+            disabled={pendingEnable !== null || pendingDetour !== null || state.busy}
+            onClick={() => void applyDetour("")}
+          >
+            {t("chain.clear")}
+          </Button>
           <Button size="small" disabled={probeLocked || state.busy} onClick={() => void probeIds("latency", selected)}>
             {t("probe.selectedLatency", { count: selected.length })}
           </Button>
@@ -309,6 +361,26 @@ export default function NodesPage() {
           <Typography.Text type="success" style={{ fontSize: 12 }}>{state.probeProgress}</Typography.Text>
         )}
       </StatStrip>
+
+      {/* Batch 前置 modal: one searchable target applied to the whole selection;
+          cycle and disabled-target rejections surface through the notice system. */}
+      <Modal
+        title={t("chain.select")}
+        open={detourOpen}
+        width={440}
+        onCancel={closeDetourModal}
+        destroyOnHidden
+        footer={
+          <Flex justify="end" gap={8}>
+            <Button onClick={closeDetourModal}>{t("action.cancel")}</Button>
+            <Button type="primary" loading={pendingDetour === "set"} disabled={!detourPick || pendingDetour !== null} onClick={() => void applyDetour(detourPick)}>
+              {t("chain.set")}
+            </Button>
+          </Flex>
+        }
+      >
+        <DetourSelect state={state} exclude={new Set(selected)} value={detourPick} onChange={setDetourPick} />
+      </Modal>
 
       <ListCard>
         <Table<NodeInfo>

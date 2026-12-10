@@ -93,9 +93,9 @@ func (s *Store) initialize() error {
 		return err
 	}
 	switch version {
-	case 5:
+	case 6:
 		return nil
-	case 0, 2, 3, 4:
+	case 0, 2, 3, 4, 5:
 	default:
 		return fmt.Errorf("unsupported database schema version: %d", version)
 	}
@@ -116,13 +116,21 @@ func (s *Store) initialize() error {
 		if version == 2 || version == 3 {
 			statement += `ALTER TABLE subscriptions ADD COLUMN traffic_json TEXT;`
 		}
+		if version == 5 {
+			// Version 5 already has the node settings table; the detour
+			// column is the only addition.
+			statement += `ALTER TABLE node_settings ADD COLUMN detour_id TEXT;`
+		} else {
+			statement += `
+				CREATE TABLE IF NOT EXISTS node_settings (
+					node_id   TEXT PRIMARY KEY NOT NULL,
+					enabled   INTEGER NOT NULL DEFAULT 1,
+					detour_id TEXT
+				);`
+		}
 	}
 	statement += `
-		CREATE TABLE IF NOT EXISTS node_settings (
-			node_id  TEXT PRIMARY KEY NOT NULL,
-			enabled  INTEGER NOT NULL DEFAULT 1
-		);
-		PRAGMA user_version = 5;`
+		PRAGMA user_version = 6;`
 	if _, err := tx.Exec(statement); err != nil {
 		return err
 	}
@@ -362,6 +370,59 @@ func (s *Store) DisabledNodeIDs(ctx context.Context) (map[string]bool, error) {
 		disabled[id] = true
 	}
 	return disabled, rows.Err()
+}
+
+// SetNodesDetour stores the chained-proxy target for the supplied node IDs in
+// the node_settings side table, which subscription refreshes never rewrite.
+// An empty target clears the setting (NULL). The upsert is idempotent and
+// blind like SetNodesEnabled, and it never touches the enable column: rows
+// created here carry the enabled default, existing rows keep their flag.
+// Blank IDs are skipped and the returned count covers the IDs that were
+// written.
+func (s *Store) SetNodesDetour(ctx context.Context, generation uint64, ids []string, target string) (int, error) {
+	var updated int
+	err := s.write(ctx, generation, func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO node_settings (node_id, enabled, detour_id) VALUES (?, 1, ?)
+			ON CONFLICT(node_id) DO UPDATE SET detour_id = excluded.detour_id`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		var detour any
+		if strings.TrimSpace(target) != "" {
+			detour = target
+		}
+		for _, id := range ids {
+			if strings.TrimSpace(id) == "" {
+				continue
+			}
+			if _, err := stmt.ExecContext(ctx, id, detour); err != nil {
+				return err
+			}
+			updated++
+		}
+		return nil
+	})
+	return updated, err
+}
+
+// DetourMap returns the stored node ID → target node ID chains. Rows without
+// a detour are skipped.
+func (s *Store) DetourMap(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT node_id, detour_id FROM node_settings WHERE detour_id IS NOT NULL AND detour_id != ''")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	detours := make(map[string]string)
+	for rows.Next() {
+		var id, target string
+		if err := rows.Scan(&id, &target); err != nil {
+			return nil, err
+		}
+		detours[id] = target
+	}
+	return detours, rows.Err()
 }
 
 func (s *Store) write(ctx context.Context, generation uint64, change func(*sql.Tx) error) error {

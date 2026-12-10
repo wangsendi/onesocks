@@ -9,6 +9,9 @@ export function setUnauthorizedHandler(handler: (message: string) => void) {
 
 export interface ApiError extends Error {
   unauthorized?: boolean;
+  // Machine-readable error code from the standard {"error":{code,message}}
+  // body (e.g. "cycle_detected"); callers that can localize a known code do.
+  code?: string;
 }
 
 function unauthorizedError(): ApiError {
@@ -59,15 +62,17 @@ export async function api<T = unknown>(
     /* Keep the undefined result so the status-specific error wins. */
   }
   if (!response.ok) {
-    const message = (result as { error?: { message?: string } })?.error?.message || t("api.requestFailed", { status: response.status });
-    throw new Error(message);
+    const body = (result ?? {}) as { error?: { message?: string; code?: string } };
+    const error = new Error(body.error?.message || t("api.requestFailed", { status: response.status })) as ApiError;
+    if (body.error?.code) error.code = body.error.code;
+    throw error;
   }
   if (result === undefined) throw new Error(t("api.invalidJSON"));
   return result as T;
 }
 
 // Batch operation payloads (backend: POST /api/nodes/enabled,
-// /api/subscriptions/refresh, /api/subscriptions/delete).
+// /api/nodes/detour, /api/subscriptions/refresh, /api/subscriptions/delete).
 
 interface NodesEnabledRequest {
   ids: string[];
@@ -75,6 +80,16 @@ interface NodesEnabledRequest {
 }
 
 interface NodesEnabledResult {
+  updated: number;
+}
+
+interface NodesDetourRequest {
+  ids: string[];
+  // Empty string clears the detour of every listed node.
+  target: string;
+}
+
+interface NodesDetourResult {
   updated: number;
 }
 
@@ -101,6 +116,11 @@ interface SubscriptionsDeleteResult {
 export function requestNodesEnabled(ids: string[], enabled: boolean): Promise<NodesEnabledResult | null> {
   const body: NodesEnabledRequest = { ids, enabled };
   return api<NodesEnabledResult>("/api/nodes/enabled", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function requestNodesDetour(ids: string[], target: string): Promise<NodesDetourResult | null> {
+  const body: NodesDetourRequest = { ids, target };
+  return api<NodesDetourResult>("/api/nodes/detour", { method: "POST", body: JSON.stringify(body) });
 }
 
 export function requestSubscriptionsRefresh(ids: string[]): Promise<SubscriptionsRefreshResult | null> {

@@ -17,6 +17,7 @@ import (
 type Service interface {
 	Nodes(subscriptionID string) domain.NodeList
 	SetNodesEnabled(context.Context, []string, bool) (int, error)
+	SetNodesDetour(context.Context, []string, string) (int, error)
 	Subscriptions() []domain.SubscriptionInfo
 	RefreshSubscriptions(context.Context, []string) (domain.SubscriptionBatch, error)
 	DeleteSubscriptions(context.Context, []string) (int, error)
@@ -73,6 +74,7 @@ func New(service Service, cfg config.Config) http.Handler {
 	router.POST("/api/subscriptions/refresh", h.refreshBatch)
 	router.POST("/api/subscriptions/delete", h.deleteBatch)
 	router.POST("/api/nodes/enabled", h.setNodesEnabled)
+	router.POST("/api/nodes/detour", h.setNodesDetour)
 	router.POST("/api/nodes/probe", h.probeBatch)
 	router.POST("/api/warp/register", h.registerWARP)
 	router.PATCH("/api/subscriptions/:id", h.update)
@@ -195,6 +197,23 @@ func (h *handler) setNodesEnabled(c *gin.Context) {
 	}{Updated: updated}, err)
 }
 
+// setNodesDetour chains the selection through the target node. An empty or
+// omitted target clears the chain, so unlike the enabled batch there is no
+// required field to reject.
+func (h *handler) setNodesDetour(c *gin.Context) {
+	var input struct {
+		batchIDs
+		Target string `json:"target"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	updated, err := h.service.SetNodesDetour(c.Request.Context(), input.IDs, input.Target)
+	respond(c, http.StatusOK, struct {
+		Updated int `json:"updated"`
+	}{Updated: updated}, err)
+}
+
 func (h *handler) refreshBatch(c *gin.Context) {
 	var input batchIDs
 	if !decode(c, &input) {
@@ -241,6 +260,8 @@ func serviceError(c *gin.Context, err error) {
 		case "not_found":
 			status = http.StatusNotFound
 		case "conflict":
+			status = http.StatusConflict
+		case "target_disabled", "cycle_detected":
 			status = http.StatusConflict
 		case "fetch_failed":
 			status = http.StatusBadGateway

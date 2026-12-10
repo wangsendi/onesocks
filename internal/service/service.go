@@ -44,6 +44,7 @@ type Manager struct {
 	state         store.State
 	active        *generation
 	disabled      map[string]bool
+	detour        map[string]string
 	diagnostics   map[string]*nodeDiagnostics
 	latencyURL    string
 	probeTimeouts probe.Timeouts
@@ -101,6 +102,9 @@ func New(ctx context.Context, options Options) (_ *Manager, err error) {
 	}
 	if m.disabled, err = database.DisabledNodeIDs(ctx); err != nil {
 		return nil, fmt.Errorf("restore node settings: %w", err)
+	}
+	if m.detour, err = database.DetourMap(ctx); err != nil {
+		return nil, fmt.Errorf("restore node detours: %w", err)
 	}
 	diagnostics, err := database.LoadDiagnostics(ctx)
 	if err != nil {
@@ -238,6 +242,16 @@ func (m *Manager) build(s store.State) (*generation, error) {
 			g.aliases[name] = id
 		}
 	}
+	// Detour targets must resolve inside the same build: the pre-pass collects
+	// the node IDs this build actually dials with (present and enabled).
+	runtime := make(map[string]bool)
+	for _, sub := range s.Subscriptions {
+		for _, spec := range sub.Nodes {
+			if id := domain.NodeID(sub.ID, spec.Name); !m.disabled[id] {
+				runtime[id] = true
+			}
+		}
+	}
 	for _, sub := range s.Subscriptions {
 		for _, spec := range sub.Nodes {
 			var outbound struct {
@@ -249,14 +263,27 @@ func (m *Manager) build(s store.State) (*generation, error) {
 			}
 			id := domain.NodeID(sub.ID, spec.Name)
 			name := sub.Name + "-" + spec.Name
+			config := spec.Outbound
+			// Chained nodes dial through their target's engine tag; a target
+			// that dropped out of this build silently skips the chain.
+			if target := m.runtimeDetour(id, runtime); target != "" {
+				chained, err := withDetour(config, target)
+				if err != nil {
+					cancel()
+					return nil, err
+				}
+				config = chained
+			}
 			// Disabled nodes stay listed with Enabled=false but leave the
 			// runtime: they are absent from the engine and their usernames
 			// stop resolving.
 			if !m.disabled[id] {
 				alias(name, id)
-				nodes = append(nodes, engine.Node{ID: id, Outbound: spec.Outbound})
+				nodes = append(nodes, engine.Node{ID: id, Outbound: config})
 			}
-			g.nodes = append(g.nodes, domain.NodeInfo{ID: id, Username: id, Name: name, Protocol: outbound.Type, SubscriptionID: sub.ID, Health: "unknown", Enabled: !m.disabled[id], Outbound: spec.Outbound})
+			// Detour reports the stored setting even when the chain is
+			// currently broken, so the UI can flag the broken link.
+			g.nodes = append(g.nodes, domain.NodeInfo{ID: id, Username: id, Name: name, Protocol: outbound.Type, SubscriptionID: sub.ID, Health: "unknown", Enabled: !m.disabled[id], Detour: m.detour[id], Outbound: spec.Outbound})
 		}
 	}
 	// Machine IDs take precedence over display aliases, but only for nodes the
@@ -276,6 +303,38 @@ func (m *Manager) build(s store.State) (*generation, error) {
 		}
 	}
 	return g, nil
+}
+
+// runtimeDetour resolves the detour a node actually dials through in this
+// build: the stored target must itself be enabled here, and a settings cycle
+// (impossible through SetNodesDetour, possible through direct database edits)
+// defensively breaks the chain instead of building a looping runtime.
+func (m *Manager) runtimeDetour(id string, runtime map[string]bool) string {
+	target := m.detour[id]
+	if target == "" || !runtime[target] {
+		return ""
+	}
+	for step, seen := m.detour[target], 1; step != "" && seen <= len(m.detour); step, seen = m.detour[step], seen+1 {
+		if step == id {
+			return ""
+		}
+	}
+	return target
+}
+
+// withDetour rewrites an outbound JSON to dial through the target node's
+// engine tag; sing-box resolves detour tags natively.
+func withDetour(outbound json.RawMessage, target string) (json.RawMessage, error) {
+	var obj map[string]any
+	if err := json.Unmarshal(outbound, &obj); err != nil {
+		return nil, err
+	}
+	obj["detour"] = target
+	data, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(data), nil
 }
 
 func (m *Manager) Acquire(username string) (domain.Lease, error) {
@@ -351,6 +410,89 @@ func (m *Manager) SetNodesEnabled(ctx context.Context, ids []string, enabled boo
 	}
 	m.publish(s, g)
 	return updated, nil
+}
+
+// SetNodesDetour chains the supplied nodes through the target node, or clears
+// the chain when target is empty. The target must be a known, enabled node in
+// the current listing; applying the change must not create a detour loop
+// through the stored settings. Unknown targets report invalid_input, disabled
+// targets target_disabled, cycles cycle_detected. Like the enable flag, the
+// detour is stored per node identity and survives subscription refreshes and
+// restarts; a build whose target is missing or disabled silently skips the
+// chain while the listing keeps reporting the stored value as Detour.
+func (m *Manager) SetNodesDetour(ctx context.Context, ids []string, target string) (int, error) {
+	cleaned := cleanIDs(ids)
+	if len(cleaned) == 0 {
+		return 0, nil
+	}
+	if err := m.begin(ctx); err != nil {
+		return 0, err
+	}
+	defer m.end()
+	target = strings.TrimSpace(target)
+	if target != "" {
+		var known, enabled bool
+		for _, node := range m.Nodes("").Items {
+			if node.ID == target {
+				known, enabled = true, node.Enabled
+				break
+			}
+		}
+		switch {
+		case !known:
+			return 0, coded("invalid_input", "detour target is not a known node")
+		case !enabled:
+			return 0, coded("target_disabled", "detour target is disabled")
+		}
+		if err := m.detourCycle(cleaned, target); err != nil {
+			return 0, err
+		}
+	}
+	s := m.current()
+	next := make(map[string]string, len(m.detour)+len(cleaned))
+	for id, chained := range m.detour {
+		next[id] = chained
+	}
+	for _, id := range cleaned {
+		if target == "" {
+			delete(next, id)
+		} else {
+			next[id] = target
+		}
+	}
+	previous := m.detour
+	m.detour = next
+	g, err := m.build(s)
+	if err != nil {
+		m.detour = previous
+		return 0, coded("engine_failed", "could not construct subscription outbounds: "+err.Error())
+	}
+	if ctx.Err() != nil || m.ctx.Err() != nil {
+		g.close()
+		m.detour = previous
+		return 0, coded("canceled", "request canceled")
+	}
+	s.Generation++
+	updated, err := m.store.SetNodesDetour(ctx, s.Generation, cleaned, target)
+	if err != nil {
+		g.close()
+		m.detour = previous
+		return 0, coded("storage_failed", "could not persist node settings: "+err.Error())
+	}
+	m.publish(s, g)
+	return updated, nil
+}
+
+// detourCycle rejects a change that would loop the stored settings graph:
+// walking the existing detour map from the target must never reach one of the
+// IDs being set (the target itself included, which is a self-loop).
+func (m *Manager) detourCycle(ids []string, target string) error {
+	for step, seen := target, 0; step != "" && seen <= len(m.detour); step, seen = m.detour[step], seen+1 {
+		if slices.Contains(ids, step) {
+			return coded("cycle_detected", "detour would chain nodes in a loop")
+		}
+	}
+	return nil
 }
 
 func (m *Manager) Status() domain.Status {

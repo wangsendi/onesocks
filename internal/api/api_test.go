@@ -25,12 +25,14 @@ type fakeService struct {
 	lastID      string
 	lastIDs     []string
 	lastEnabled bool
+	lastTarget  string
 	filter      string
 	probeKind   string
 	err         error
 	lastContext context.Context
 
 	enabledUpdated int
+	detourUpdated  int
 	batch          domain.SubscriptionBatch
 	deletedCount   int
 
@@ -49,6 +51,12 @@ func (f *fakeService) SetNodesEnabled(ctx context.Context, ids []string, enabled
 	f.lastIDs = ids
 	f.lastEnabled = enabled
 	return f.enabledUpdated, f.err
+}
+func (f *fakeService) SetNodesDetour(ctx context.Context, ids []string, target string) (int, error) {
+	f.lastContext = ctx
+	f.lastIDs = ids
+	f.lastTarget = target
+	return f.detourUpdated, f.err
 }
 func (f *fakeService) Subscriptions() []domain.SubscriptionInfo { return nil }
 func (f *fakeService) RefreshSubscriptions(ctx context.Context, ids []string) (domain.SubscriptionBatch, error) {
@@ -488,6 +496,60 @@ func TestNodesEnabledRoute(t *testing.T) {
 	}
 }
 
+func TestNodesDetourRoute(t *testing.T) {
+	f := &fakeService{detourUpdated: 2}
+	h := New(f, config.Config{APIToken: "secret"})
+	w := request(h, http.MethodPost, "/api/nodes/detour", `{"ids":["n_1","n_2"],"target":"n_3"}`, "Bearer wrong")
+	if w.Code != http.StatusUnauthorized || f.lastContext != nil {
+		t.Fatalf("unauthorized detour reached service: %d", w.Code)
+	}
+	w = request(h, http.MethodPost, "/api/nodes/detour", `{"ids":["n_1","n_2"],"target":"n_3"}`, "Bearer secret")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"updated":2}` {
+		t.Fatalf("set detour: %d %s", w.Code, w.Body.String())
+	}
+	if !reflect.DeepEqual(f.lastIDs, []string{"n_1", "n_2"}) || f.lastTarget != "n_3" || f.lastContext == nil {
+		t.Fatalf("set detour input: ids=%v target=%v", f.lastIDs, f.lastTarget)
+	}
+	// An empty or omitted target clears the chain and passes through as "".
+	f.detourUpdated = 0
+	for _, body := range []string{`{"ids":["n_1"],"target":""}`, `{"ids":["n_1"]}`} {
+		f.lastTarget = "n_3"
+		w = request(h, http.MethodPost, "/api/nodes/detour", body, "Bearer secret")
+		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"updated":0}` || f.lastTarget != "" {
+			t.Fatalf("clear detour %q: %d %s target=%q", body, w.Code, w.Body.String(), f.lastTarget)
+		}
+	}
+	// Empty and unknown selections pass through; the service decides.
+	w = request(h, http.MethodPost, "/api/nodes/detour", `{"ids":[],"target":"n_3"}`, "Bearer secret")
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"updated":0}` || !reflect.DeepEqual(f.lastIDs, []string{}) {
+		t.Fatalf("empty selection: %d %s ids=%v", w.Code, w.Body.String(), f.lastIDs)
+	}
+	// Malformed bodies never reach the service.
+	f.lastContext = nil
+	for _, body := range []string{"", `[]`, `{"ids":`, `{"ids":[3],"target":"n_1"}`, `{"ids":["n_1"],"target":3}`} {
+		w = request(h, http.MethodPost, "/api/nodes/detour", body, "Bearer secret")
+		if w.Code != http.StatusBadRequest || f.lastContext != nil {
+			t.Fatalf("body %q: status=%d body=%s", body, w.Code, w.Body.String())
+		}
+	}
+	// Named failures keep the shared error mapping; the new settings codes
+	// surface as conflicts.
+	for _, tc := range []struct {
+		code   string
+		status int
+	}{
+		{"invalid_input", http.StatusBadRequest},
+		{"target_disabled", http.StatusConflict},
+		{"cycle_detected", http.StatusConflict},
+	} {
+		f.err = &domain.Error{Code: tc.code, Message: tc.code + " hit"}
+		w = request(h, http.MethodPost, "/api/nodes/detour", `{"ids":["n_1"],"target":"n_2"}`, "Bearer secret")
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code+" hit") || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) {
+			t.Fatalf("detour error %s: %d %s", tc.code, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestContentImportRoute(t *testing.T) {
 	f := &fakeService{importResult: domain.MutationResult{Subscription: domain.SubscriptionInfo{ID: "s_imp", Name: "手动导入-1", NodeCount: 6}, Generation: 4, Warnings: []string{"entry 3: unsupported outbound protocol"}}}
 	h := New(f, config.Config{})
@@ -622,6 +684,7 @@ func TestBatchSubscriptionRoutesRequireAuthentication(t *testing.T) {
 		path, body string
 	}{
 		{"/api/nodes/enabled", `{"ids":["n_1"],"enabled":true}`},
+		{"/api/nodes/detour", `{"ids":["n_1"],"target":"n_2"}`},
 		{"/api/subscriptions/refresh", `{"ids":["s_1"]}`},
 		{"/api/subscriptions/delete", `{"ids":["s_1"]}`},
 	} {
@@ -654,6 +717,7 @@ func TestRouteErrorsDoNotRedirectAndPreserveAllow(t *testing.T) {
 		{http.MethodGet, "/api/nodes/n_1/ip-check", 405, "POST"},
 		{http.MethodGet, "/api/nodes/probe", 405, "POST"},
 		{http.MethodGet, "/api/nodes/enabled", 405, "POST"},
+		{http.MethodGet, "/api/nodes/detour", 405, "POST"},
 		// The PATCH and DELETE wildcard also matches these paths, so gin lists
 		// every method that could still handle them.
 		{http.MethodGet, "/api/subscriptions/refresh", 405, "POST, PATCH, DELETE"},

@@ -77,6 +77,15 @@ export const nodesZh = {
   "batch.moreCount": "等 {count} 个",
   "node.enableTooltip": "禁用后该节点不再可用",
 
+  "chain.title": "前置",
+  "chain.set": "设置前置",
+  "chain.clear": "清除前置",
+  "chain.none": "未设置前置",
+  "chain.unavailable": "前置不可用（目标已禁用或删除）",
+  "chain.unavailableShort": "前置不可用",
+  "chain.select": "选择前置节点",
+  "chain.tooltip": "链路：{chain}",
+
   "empty.noNodes": "还没有节点",
   "empty.addFirstSubscription": "添加第一个订阅",
   "empty.noMatchingNodes": "没有匹配的节点",
@@ -221,6 +230,15 @@ export const nodesEn: Record<keyof typeof nodesZh, string> = {
   "batch.deleteConfirm": "Delete the {count} selected subscriptions? Their nodes are removed as well.",
   "batch.moreCount": "and {count} more",
   "node.enableTooltip": "Disabled nodes are unavailable until re-enabled",
+
+  "chain.title": "Detour",
+  "chain.set": "Set detour",
+  "chain.clear": "Clear detour",
+  "chain.none": "No detour set",
+  "chain.unavailable": "Detour unavailable (target disabled or removed)",
+  "chain.unavailableShort": "Detour unavailable",
+  "chain.select": "Select detour target",
+  "chain.tooltip": "Chain: {chain}",
 
   "empty.noNodes": "No nodes yet",
   "empty.addFirstSubscription": "Add your first subscription",

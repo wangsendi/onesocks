@@ -86,6 +86,9 @@ export interface NodeInfo {
   // Backend contract: every /api/nodes item carries the enabled flag. The store
   // normalizes a missing flag to true so an older feed keeps nodes usable.
   enabled: boolean;
+  // Backend contract: the chained-proxy (前置) target node id, absent or empty
+  // when the node dials directly. The UI resolves it against the node list.
+  detour?: string;
   latency?: LatencyResult | null;
   ip_check?: IPCheckResult | null;
 }

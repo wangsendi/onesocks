@@ -127,6 +127,8 @@ export interface SelectionState {
   setSubSelection(ids: string[]): void;
   clearSubSelection(): void;
   setNodesEnabled(ids: string[], enabled: boolean): Promise<boolean>;
+  // Chained-proxy (前置) batch assignment; an empty target clears the detour.
+  setNodesDetour(ids: string[], target: string): Promise<boolean>;
   refreshSubscriptions(ids: string[]): Promise<boolean>;
   deleteSubscriptions(ids: string[]): Promise<boolean>;
 }

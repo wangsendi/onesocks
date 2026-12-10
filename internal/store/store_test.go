@@ -55,7 +55,7 @@ func TestSQLiteReopenPreservesSubscriptionsAndSettings(t *testing.T) {
 		"foreign_keys": 1,
 		"busy_timeout": 5000,
 		"synchronous":  2,
-		"user_version": 5,
+		"user_version": 6,
 	} {
 		var got int
 		if err := s.db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
@@ -261,7 +261,7 @@ func TestSQLiteVersionFourUpgradeCreatesNodeSettings(t *testing.T) {
 	s = openTestStore(t, path)
 	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
 		t.Fatalf("schema version=%d error=%v", version, err)
 	}
 	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
@@ -269,6 +269,114 @@ func TestSQLiteVersionFourUpgradeCreatesNodeSettings(t *testing.T) {
 		t.Fatalf("migrated database did not accept node settings: %v", err)
 	}
 	assertDisabledNodes(t, s, map[string]bool{id: true})
+}
+
+func TestSQLiteVersionFiveUpgradeAddsDetourColumn(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), Filename)
+	s := openTestStore(t, path)
+	sub := testSubscription("s_existing", "Existing")
+	if err := s.Put(ctx, 7, sub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE node_settings DROP COLUMN detour_id; PRAGMA user_version = 5;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, path)
+	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+		t.Fatalf("schema version=%d error=%v", version, err)
+	}
+	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
+	if _, err := s.SetNodesDetour(ctx, 8, []string{id}, "n_target"); err != nil {
+		t.Fatalf("migrated database did not accept node detours: %v", err)
+	}
+	assertDetours(t, s, map[string]string{id: "n_target"})
+}
+
+func TestSQLiteNodeDetoursSurviveNodeRebuildsAndReopen(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), Filename)
+	s := openTestStore(t, path)
+	sub := testSubscription("s_detour", "Detour")
+	if err := s.Put(ctx, 1, sub); err != nil {
+		t.Fatal(err)
+	}
+	first := domain.NodeID(sub.ID, sub.Nodes[0].Name)
+	second := domain.NodeID(sub.ID, sub.Nodes[1].Name)
+	assertDetours(t, s, map[string]string{})
+	// Blank IDs are skipped, and unknown IDs persist harmlessly in case the
+	// node identity reappears. Collapsing duplicates is the service's job.
+	updated, err := s.SetNodesDetour(ctx, 2, []string{first, " ", "n_unknown"}, "n_target")
+	if err != nil || updated != 2 {
+		t.Fatalf("chain updated=%d error=%v", updated, err)
+	}
+	assertDetours(t, s, map[string]string{first: "n_target", "n_unknown": "n_target"})
+	// A refresh rebuilds the node rows through Put; the detour must survive it.
+	if err := s.Put(ctx, 3, sub); err != nil {
+		t.Fatal(err)
+	}
+	assertDetours(t, s, map[string]string{first: "n_target", "n_unknown": "n_target"})
+	// Re-chaining rewrites the target and an empty target clears it to NULL.
+	updated, err = s.SetNodesDetour(ctx, 4, []string{first}, "n_other")
+	if err != nil || updated != 1 {
+		t.Fatalf("re-chain updated=%d error=%v", updated, err)
+	}
+	assertDetours(t, s, map[string]string{first: "n_other", "n_unknown": "n_target"})
+	updated, err = s.SetNodesDetour(ctx, 5, []string{first, second}, "")
+	if err != nil || updated != 2 {
+		t.Fatalf("clear updated=%d error=%v", updated, err)
+	}
+	assertDetours(t, s, map[string]string{"n_unknown": "n_target"})
+	var nulls int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM node_settings WHERE detour_id IS NULL").Scan(&nulls); err != nil || nulls != 2 {
+		t.Fatalf("cleared detours left non-NULL columns: count=%d error=%v", nulls, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, path)
+	assertDetours(t, s, map[string]string{"n_unknown": "n_target"})
+}
+
+func TestSQLiteNodeDetourUpsertKeepsEnableFlag(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), Filename))
+	sub := testSubscription("s_mixed", "Mixed")
+	if err := s.Put(ctx, 1, sub); err != nil {
+		t.Fatal(err)
+	}
+	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
+	if _, err := s.SetNodesEnabled(ctx, 2, []string{id}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetNodesDetour(ctx, 3, []string{id}, "n_target"); err != nil {
+		t.Fatal(err)
+	}
+	assertDisabledNodes(t, s, map[string]bool{id: true})
+	assertDetours(t, s, map[string]string{id: "n_target"})
+	// The reverse order keeps the detour too.
+	other := domain.NodeID(sub.ID, sub.Nodes[1].Name)
+	if _, err := s.SetNodesDetour(ctx, 4, []string{other}, "n_target"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetNodesEnabled(ctx, 5, []string{other}, false); err != nil {
+		t.Fatal(err)
+	}
+	assertDetours(t, s, map[string]string{id: "n_target", other: "n_target"})
+	assertDisabledNodes(t, s, map[string]bool{id: true, other: true})
+}
+
+func assertDetours(t *testing.T, s *Store, want map[string]string) {
+	t.Helper()
+	got, err := s.DetourMap(context.Background())
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("detours=%v want=%v error=%v", got, want, err)
+	}
 }
 
 func assertDisabledNodes(t *testing.T, s *Store, want map[string]bool) {

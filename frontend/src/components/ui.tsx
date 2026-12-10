@@ -1,11 +1,12 @@
 import { Resizable as ResizableLib } from "react-resizable";
-import { Flex, Tooltip, Typography, theme } from "antd";
+import { Flex, Select, Tooltip, Typography, theme } from "antd";
 import type { FlexProps } from "antd";
 import type { CSSProperties, FC, ReactElement, ReactNode, SyntheticEvent, ThHTMLAttributes } from "react";
 import { intlLocale, t } from "../i18n";
+import { detourTargetOptions } from "../nodes";
 import type { StoreState } from "../store";
 import type { NodeInfo, ProbeKind, SubscriptionInfo } from "../types";
-import { dateTime, formatBytes, ipReport, nodeLatency, probePending, scoreText } from "../utils";
+import { dateTime, formatBytes, ipReport, nodeLatency, nodeName, probePending, scoreText } from "../utils";
 
 // Shared building blocks for the two pages. Everything is plain antd plus
 // theme tokens so light and dark follow ConfigProvider automatically.
@@ -183,6 +184,27 @@ export function ProtocolTag({ label }: { label: string }) {
     >
       {label}
     </span>
+  );
+}
+
+// The searchable chained-proxy (前置) target picker shared by the detail drawer
+// and the batch modal: enabled nodes except `exclude`, searched by display
+// name. Clearing the select reports the empty string, i.e. "no pick yet" in the
+// drawer and "cancel" in the modal.
+export function DetourSelect({ state, exclude, value, onChange }: { state: StoreState; exclude: Set<string>; value: string; onChange: (value: string) => void }) {
+  const options = detourTargetOptions(state, exclude).map((node) => ({ value: node.id, label: nodeName(state, node) }));
+  return (
+    <Select
+      showSearch
+      allowClear
+      style={{ width: "100%" }}
+      aria-label={t("chain.select")}
+      placeholder={t("chain.select")}
+      value={value || undefined}
+      options={options}
+      filterOption={(input, option) => String(option?.label ?? "").toLowerCase().includes(input.trim().toLowerCase())}
+      onChange={(next) => onChange(typeof next === "string" ? next : "")}
+    />
   );
 }
 

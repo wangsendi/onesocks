@@ -193,6 +193,14 @@ func requireErrorCode(t *testing.T, err error, code string) {
 	}
 }
 
+// requireDetourCode asserts a rejected SetNodesDetour: a nil error fails the
+// test just like a differently-coded one.
+func requireDetourCode(t *testing.T, m *Manager, ids []string, target, code string) {
+	t.Helper()
+	_, err := m.SetNodesDetour(context.Background(), ids, target)
+	requireErrorCode(t, err, code)
+}
+
 func leaseAndDial(t *testing.T, m *Manager, username string) (domain.Lease, net.Conn) {
 	t.Helper()
 	lease, err := m.Acquire(username)
@@ -329,6 +337,201 @@ func TestSetNodesEnabledKeepsListingButDropsRuntime(t *testing.T) {
 	if _, err := restored.Acquire(betaID); err != nil {
 		t.Fatal("restart disabled the healthy node:", err)
 	}
+}
+
+func TestSetNodesDetourChainsRuntimeAndSurvivesRestart(t *testing.T) {
+	factory := &fakeFactory{}
+	f := newFeed(t, document(ssNode("alpha", 1001), ssNode("beta", 1002)))
+	dir := t.TempDir()
+	m := newManager(t, dir, factory, time.Second)
+	sub := createSubscription(t, m, "A", f.server.URL)
+	alphaID, betaID := domain.NodeID(sub.Subscription.ID, "alpha"), domain.NodeID(sub.Subscription.ID, "beta")
+	for _, node := range m.Nodes("").Items {
+		if node.Detour != "" {
+			t.Fatalf("fresh node reports a detour: %+v", node)
+		}
+	}
+	if lease, err := m.Acquire(alphaID); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = lease.Close()
+	}
+	// Blank and duplicate IDs collapse like the enable batch; unknown IDs
+	// persist harmlessly.
+	updated, err := m.SetNodesDetour(context.Background(), []string{alphaID, " ", "n_unknown", alphaID}, betaID)
+	if err != nil || updated != 2 {
+		t.Fatalf("chain updated=%d error=%v", updated, err)
+	}
+	var chained struct {
+		Type   string `json:"type"`
+		Detour string `json:"detour"`
+	}
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[alphaID], &chained); err != nil || chained.Detour != betaID || chained.Type != "shadowsocks" {
+		t.Fatalf("engine node did not dial through the target: %s %v", factory.all()[len(factory.all())-1].nodes[alphaID], err)
+	}
+	for _, node := range m.Nodes("").Items {
+		if node.ID == alphaID && node.Detour != betaID {
+			t.Fatalf("chained node lost its detour: %+v", node)
+		}
+		if node.ID == betaID && node.Detour != "" {
+			t.Fatalf("target node reports a detour: %+v", node)
+		}
+	}
+	// The detour survives a refresh that rebuilds the stored node rows.
+	f.set(document(ssNode("alpha", 1003), ssNode("beta", 1002)), http.StatusOK)
+	if _, err := m.Refresh(context.Background(), sub.Subscription.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[alphaID], &chained); err != nil || chained.Detour != betaID {
+		t.Fatalf("refresh reset the detour: %s %v", factory.all()[len(factory.all())-1].nodes[alphaID], err)
+	}
+	// An empty target clears the chain again.
+	if updated, err := m.SetNodesDetour(context.Background(), []string{alphaID}, ""); err != nil || updated != 1 {
+		t.Fatalf("clear updated=%d error=%v", updated, err)
+	}
+	var cleared struct {
+		Detour string `json:"detour"`
+	}
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[alphaID], &cleared); err != nil || cleared.Detour != "" {
+		t.Fatalf("cleared node still dials through the target: %s", factory.all()[len(factory.all())-1].nodes[alphaID])
+	}
+	if node := m.Nodes("").Items[0]; node.ID == alphaID && node.Detour != "" {
+		t.Fatalf("cleared node still reports a detour: %+v", node)
+	}
+	// Restoring the chain, then the setting must survive a restart.
+	if _, err := m.SetNodesDetour(context.Background(), []string{alphaID}, betaID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored := newManager(t, dir, factory, time.Second)
+	for _, node := range restored.Nodes("").Items {
+		if node.ID == alphaID && node.Detour != betaID {
+			t.Fatal("restart lost the detour")
+		}
+	}
+	if err := json.Unmarshal(factory.engines[len(factory.engines)-1].nodes[alphaID], &chained); err != nil || chained.Detour != betaID {
+		t.Fatalf("restart did not rebuild the chain: %s %v", factory.engines[len(factory.engines)-1].nodes[alphaID], err)
+	}
+}
+
+func TestSetNodesDetourValidatesTargetAndRejectsCycles(t *testing.T) {
+	factory := &fakeFactory{}
+	f := newFeed(t, document(ssNode("alpha", 1001), ssNode("beta", 1002), ssNode("gamma", 1003)))
+	dir := t.TempDir()
+	m := newManager(t, dir, factory, time.Second)
+	sub := createSubscription(t, m, "A", f.server.URL)
+	alphaID := domain.NodeID(sub.Subscription.ID, "alpha")
+	betaID := domain.NodeID(sub.Subscription.ID, "beta")
+	gammaID := domain.NodeID(sub.Subscription.ID, "gamma")
+	// Unknown and self targets are rejected before anything is stored or
+	// rebuilt.
+	requireDetourCode(t, m, []string{alphaID}, "n_missing", "invalid_input")
+	requireDetourCode(t, m, []string{alphaID}, alphaID, "cycle_detected")
+	for _, node := range m.Nodes("").Items {
+		if node.Detour != "" {
+			t.Fatalf("failed set changed the listing: %+v", node)
+		}
+	}
+	engines := factory.all()
+	if _, ok := engines[len(engines)-1].nodes[alphaID]; !ok {
+		t.Fatal("failed set rebuilt the runtime without the node")
+	}
+	var plain struct {
+		Detour string `json:"detour"`
+	}
+	if err := json.Unmarshal(engines[len(engines)-1].nodes[alphaID], &plain); err != nil || plain.Detour != "" {
+		t.Fatalf("failed set injected a detour: %s", engines[len(engines)-1].nodes[alphaID])
+	}
+	// A two-node chain is fine; closing it into a loop is not.
+	if _, err := m.SetNodesDetour(context.Background(), []string{alphaID}, betaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetNodesDetour(context.Background(), []string{betaID}, gammaID); err != nil {
+		t.Fatal(err)
+	}
+	requireDetourCode(t, m, []string{gammaID}, alphaID, "cycle_detected")
+	// The rejected change rolled back: the settings graph is unchanged and the
+	// runtime still chains through the previous values.
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[gammaID], &plain); err != nil || plain.Detour != "" {
+		t.Fatalf("rejected cycle changed the runtime: %s", factory.all()[len(factory.all())-1].nodes[gammaID])
+	}
+	for _, node := range m.Nodes("").Items {
+		if node.ID == gammaID && node.Detour != "" {
+			t.Fatalf("rejected cycle changed the settings view: %+v", node)
+		}
+	}
+	// Re-chaining alpha to gamma keeps beta's chain and stays loop-free.
+	if _, err := m.SetNodesDetour(context.Background(), []string{alphaID}, gammaID); err != nil {
+		t.Fatal(err)
+	}
+	var looped struct {
+		Detour string `json:"detour"`
+	}
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[alphaID], &looped); err != nil || looped.Detour != gammaID {
+		t.Fatalf("re-chain failed: %s", factory.all()[len(factory.all())-1].nodes[alphaID])
+	}
+	requireDetourCode(t, m, []string{gammaID}, betaID, "cycle_detected")
+}
+
+func TestSetNodesDetourSkipsMissingAndDisabledTargets(t *testing.T) {
+	factory := &fakeFactory{}
+	f := newFeed(t, document(ssNode("alpha", 1001), ssNode("beta", 1002)))
+	m := newManager(t, t.TempDir(), factory, time.Second)
+	sub := createSubscription(t, m, "A", f.server.URL)
+	alphaID, betaID := domain.NodeID(sub.Subscription.ID, "alpha"), domain.NodeID(sub.Subscription.ID, "beta")
+	if _, err := m.SetNodesDetour(context.Background(), []string{alphaID}, betaID); err != nil {
+		t.Fatal(err)
+	}
+	// Disabling the target removes it from the runtime, so the chain is
+	// silently skipped: alpha stays listed with its stored detour but its
+	// engine outbound loses the detour tag.
+	if _, err := m.SetNodesEnabled(context.Background(), []string{betaID}, false); err != nil {
+		t.Fatal(err)
+	}
+	var plain struct {
+		Detour string `json:"detour"`
+	}
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[alphaID], &plain); err != nil || plain.Detour != "" {
+		t.Fatalf("disabled target kept the chain: %s", factory.all()[len(factory.all())-1].nodes[alphaID])
+	}
+	for _, node := range m.Nodes("").Items {
+		if node.ID == alphaID && (node.Detour != betaID || !node.Enabled) {
+			t.Fatalf("broken chain vanished from the listing: %+v", node)
+		}
+	}
+	// While the target is disabled, re-pointing at it is rejected.
+	requireDetourCode(t, m, []string{alphaID}, betaID, "target_disabled")
+	// Re-enabling restores the chain from the stored setting alone.
+	if _, err := m.SetNodesEnabled(context.Background(), []string{betaID}, true); err != nil {
+		t.Fatal(err)
+	}
+	var chained struct {
+		Detour string `json:"detour"`
+	}
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[alphaID], &chained); err != nil || chained.Detour != betaID {
+		t.Fatalf("re-enabled target did not restore the chain: %s", factory.all()[len(factory.all())-1].nodes[alphaID])
+	}
+	// A refresh that renames the target away leaves the stored detour stale but
+	// harmless: the chain is skipped and the node stays usable.
+	f.set(document(ssNode("alpha", 1001), ssNode("beta2", 1002)), http.StatusOK)
+	if _, err := m.Refresh(context.Background(), sub.Subscription.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(factory.all()[len(factory.all())-1].nodes[alphaID], &plain); err != nil || plain.Detour != "" {
+		t.Fatalf("missing target kept the chain: %s", factory.all()[len(factory.all())-1].nodes[alphaID])
+	}
+	for _, node := range m.Nodes("").Items {
+		if node.ID == alphaID && node.Detour != betaID {
+			t.Fatalf("missing target dropped the stored detour from the listing: %+v", node)
+		}
+	}
+	lease, err := m.Acquire(alphaID)
+	if err != nil {
+		t.Fatal("node with broken chain stopped resolving:", err)
+	}
+	_ = lease.Close()
 }
 
 func TestRefreshSubscriptionsContinuesPastFailures(t *testing.T) {

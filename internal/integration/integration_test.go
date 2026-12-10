@@ -12,7 +12,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -473,6 +476,263 @@ func TestAPINodeEnabledGatesSOCKSUsername(t *testing.T) {
 	}
 	if response, err := dial(hongKong.Username); err != nil || !bytes.Contains([]byte(response), []byte("through-sing-box")) {
 		t.Fatalf("re-enabled node did not resolve again: %q, %v", response, err)
+	}
+}
+
+// socksHop is a minimal SOCKS5 server standing in for an upstream proxy: it
+// answers no-auth handshakes, records every CONNECT target and then pipes the
+// connection, which lets a test prove which hops a dial actually traversed.
+type socksHop struct {
+	mu      sync.Mutex
+	targets []string
+}
+
+func (h *socksHop) seen() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.targets...)
+}
+
+func startSocksHop(t *testing.T) (*socksHop, string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hop := &socksHop{}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+				header := make([]byte, 2)
+				if _, err := io.ReadFull(conn, header); err != nil || header[0] != 5 {
+					return
+				}
+				methods := make([]byte, int(header[1]))
+				if _, err := io.ReadFull(conn, methods); err != nil {
+					return
+				}
+				if _, err := conn.Write([]byte{5, 0}); err != nil {
+					return
+				}
+				request := make([]byte, 4)
+				if _, err := io.ReadFull(conn, request); err != nil || request[0] != 5 || request[1] != 1 {
+					return
+				}
+				var address string
+				switch request[3] {
+				case 1:
+					raw := make([]byte, 6)
+					if _, err := io.ReadFull(conn, raw); err != nil {
+						return
+					}
+					address = net.JoinHostPort(net.IP(raw[:4]).String(), strconv.Itoa(int(binary.BigEndian.Uint16(raw[4:]))))
+				case 3:
+					var length [1]byte
+					if _, err := io.ReadFull(conn, length[:]); err != nil {
+						return
+					}
+					raw := make([]byte, int(length[0])+2)
+					if _, err := io.ReadFull(conn, raw); err != nil {
+						return
+					}
+					address = net.JoinHostPort(string(raw[:length[0]]), strconv.Itoa(int(binary.BigEndian.Uint16(raw[length[0]:]))))
+				case 4:
+					raw := make([]byte, 18)
+					if _, err := io.ReadFull(conn, raw); err != nil {
+						return
+					}
+					address = net.JoinHostPort(net.IP(raw[:16]).String(), strconv.Itoa(int(binary.BigEndian.Uint16(raw[16:]))))
+				default:
+					return
+				}
+				hop.mu.Lock()
+				hop.targets = append(hop.targets, address)
+				hop.mu.Unlock()
+				if _, err := conn.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+					return
+				}
+				_ = conn.SetDeadline(time.Time{})
+				remote, err := net.Dial("tcp", address)
+				if err != nil {
+					return
+				}
+				defer remote.Close()
+				go func() { _, _ = io.Copy(remote, conn) }()
+				_, _ = io.Copy(conn, remote)
+			}()
+		}
+	}()
+	t.Cleanup(func() { _ = listener.Close() })
+	return hop, listener.Addr().String()
+}
+
+// Chaining a node through another must make its dial traverse the whole chain:
+// the entry node's SOCKS outbound dials through the hop node, which reaches the
+// upstream proxy, which reaches the destination. Disabling the hop silently
+// skips the chain (the entry still works, directly) and re-enabling restores it.
+func TestAPIDetourChainsNodeThroughAnotherNode(t *testing.T) {
+	second, secondAddr := startSocksHop(t)
+	first, firstAddr := startSocksHop(t)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "through-chain") }))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, "proxies:\n- {name: 入口, type: socks5, server: 127.0.0.1, port: %s}\n- {name: 中转, type: socks5, server: 127.0.0.1, port: %s}\n", strings.Split(firstAddr, ":")[1], strings.Split(secondAddr, ":")[1])
+	}))
+	defer source.Close()
+	opts := service.Options{DataDir: t.TempDir(), FetchTimeout: 3 * time.Second, RefreshInterval: time.Hour, DrainTimeout: time.Second, Factory: func(ctx context.Context, nodes []engine.Node) (engine.Engine, error) {
+		return singbox.NewWithOptions(ctx, nodes, singbox.Options{})
+	}, Version: "test"}
+	manager, err := service.New(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	control := httptest.NewServer(api.New(manager, config.Config{}))
+	defer control.Close()
+	call := func(method, path string, payload any, want int) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if payload != nil {
+			if err := json.NewEncoder(&buf).Encode(payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequest(method, control.URL+path, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: status %d, want %d: %s", method, path, resp.StatusCode, want, data)
+		}
+		return data
+	}
+	call("POST", "/api/subscriptions", domain.SubscriptionInput{Name: "机场A", URL: source.URL}, 201)
+	var list domain.NodeList
+	if err := json.Unmarshal(call("GET", "/api/nodes", nil, 200), &list); err != nil {
+		t.Fatal(err)
+	}
+	var entry, middle domain.NodeInfo
+	for _, node := range list.Items {
+		switch {
+		case strings.HasSuffix(node.Name, "入口"):
+			entry = node
+		case strings.HasSuffix(node.Name, "中转"):
+			middle = node
+		default:
+			t.Fatalf("unexpected node: %+v", node)
+		}
+		if node.Detour != "" {
+			t.Fatalf("fresh node reports a detour: %+v", node)
+		}
+	}
+	if entry.ID == "" || middle.ID == "" {
+		t.Fatalf("missing fixture nodes: %+v", list)
+	}
+	var updated struct {
+		Updated int `json:"updated"`
+	}
+	if err := json.Unmarshal(call("POST", "/api/nodes/detour", map[string]any{"ids": []string{entry.ID}, "target": middle.ID}, 200), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Updated != 1 {
+		t.Fatalf("detour reported %d updates, want 1", updated.Updated)
+	}
+	if err := json.Unmarshal(call("GET", "/api/nodes", nil, 200), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range list.Items {
+		if node.ID == entry.ID && node.Detour != middle.ID {
+			t.Fatalf("chained node does not report its detour: %+v", node)
+		}
+		if node.ID == middle.ID && node.Detour != "" {
+			t.Fatalf("target node reports a detour: %+v", node)
+		}
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socksCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- socks.New(manager, socks.Config{}).Serve(socksCtx, listener) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	targetAddress := target.Listener.Addr().String()
+	dial := func(username string) (string, error) {
+		t.Helper()
+		d, err := proxy.SOCKS5("tcp", listener.Addr().String(), &proxy.Auth{User: username, Password: "anything"}, &net.Dialer{Timeout: 3 * time.Second})
+		if err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		conn, err := d.(proxy.ContextDialer).DialContext(ctx, "tcp", targetAddress)
+		if err != nil {
+			return "", err
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := io.WriteString(conn, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n"); err != nil {
+			return "", err
+		}
+		response, err := io.ReadAll(conn)
+		if err != nil {
+			return "", err
+		}
+		return string(response), nil
+	}
+	if response, err := dial(entry.Username); err != nil || !bytes.Contains([]byte(response), []byte("through-chain")) {
+		t.Fatalf("chained dial failed: %q, %v", response, err)
+	}
+	// The dial traversed entry → middle → upstream → target, in that order.
+	if want := []string{firstAddr}; !reflect.DeepEqual(second.seen(), want) {
+		t.Fatalf("hop saw %v, want %v", second.seen(), want)
+	}
+	if want := []string{targetAddress}; !reflect.DeepEqual(first.seen(), want) {
+		t.Fatalf("upstream saw %v, want %v", first.seen(), want)
+	}
+	// Disabling the hop silently skips the chain: the entry still dials, but
+	// directly, without traversing the hop again.
+	if err := json.Unmarshal(call("POST", "/api/nodes/enabled", map[string]any{"ids": []string{middle.ID}, "enabled": false}, 200), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if response, err := dial(entry.Username); err != nil || !bytes.Contains([]byte(response), []byte("through-chain")) {
+		t.Fatalf("entry stopped working while its hop was disabled: %q, %v", response, err)
+	}
+	if want := []string{firstAddr}; !reflect.DeepEqual(second.seen(), want) {
+		t.Fatalf("disabled hop still carried traffic: %v", second.seen())
+	}
+	if err := json.Unmarshal(call("POST", "/api/nodes/enabled", map[string]any{"ids": []string{middle.ID}, "enabled": true}, 200), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if response, err := dial(entry.Username); err != nil || !bytes.Contains([]byte(response), []byte("through-chain")) {
+		t.Fatalf("re-enabled hop did not restore the chain: %q, %v", response, err)
+	}
+	if want := []string{firstAddr, firstAddr}; !reflect.DeepEqual(second.seen(), want) {
+		t.Fatalf("hop traffic after re-enable: %v, want %v", second.seen(), want)
+	}
+	// The upstream saw every dial: chained, direct (hop disabled), chained.
+	if want := []string{targetAddress, targetAddress, targetAddress}; !reflect.DeepEqual(first.seen(), want) {
+		t.Fatalf("upstream traffic after re-enable: %v, want %v", first.seen(), want)
 	}
 }
 

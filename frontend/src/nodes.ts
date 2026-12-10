@@ -2,7 +2,7 @@ import { t } from "./i18n";
 import { useStore } from "./store";
 import type { Filters, StoreState } from "./store";
 import type { NodeInfo } from "./types";
-import { connectionValues, countryName, ipReport, isManualImport, nodeLatency, nodeScore, probeState, sourceName } from "./utils";
+import { connectionValues, countryName, ipReport, isManualImport, nodeLatency, nodeName, nodeScore, probeState, sourceName } from "./utils";
 
 export function filteredNodes(state: StoreState): NodeInfo[] {
   const f = state.filters;
@@ -71,6 +71,70 @@ export function countryOptions(state: StoreState, selected: string): SelectOptio
     if (key) countries.set(key, countryName(info));
   }
   return filterOptions([...countries].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")), selected, t("filter.allCountries"));
+}
+
+// Chained-proxy (前置) helpers: a node's detour field names the node whose
+// connection is dialed first, so a chain reads this node → target → …. The
+// helpers resolve the field against the current node list and treat a missing
+// or disabled target as a broken chain.
+
+function detourTarget(state: StoreState, node: NodeInfo): NodeInfo | undefined {
+  return node.detour ? state.nodes.find((item) => item.id === node.detour) : undefined;
+}
+
+// Broken = a detour is set but its target is gone from the list or disabled.
+export function detourBroken(state: StoreState, node: NodeInfo): boolean {
+  if (!node.detour) return false;
+  const target = detourTarget(state, node);
+  return !target || !target.enabled;
+}
+
+// The full chain as display names, walking the detour map. Unresolvable ids
+// render as themselves and an already-visited id (a cyclic map) stops the walk,
+// so the join can never loop forever.
+export function detourChainText(state: StoreState, node: NodeInfo): string {
+  if (!node.detour) return "";
+  const byID = new Map(state.nodes.map((item) => [item.id, item]));
+  const names: string[] = [nodeName(state, node)];
+  const seen = new Set<string>([node.id]);
+  let nextID: string | undefined = node.detour;
+  while (nextID) {
+    const next = byID.get(nextID);
+    names.push(next ? nodeName(state, next) : nextID);
+    if (!next || seen.has(next.id)) break;
+    seen.add(next.id);
+    nextID = next.detour;
+  }
+  return names.join(" → ");
+}
+
+// Node ids that must not become `node`'s detour target: their own detour chain
+// already reaches the node, so linking to them would close a cycle. Disabled
+// candidates are filtered out of the options separately.
+export function detourCycleTargets(state: StoreState, node: NodeInfo): Set<string> {
+  const byID = new Map(state.nodes.map((item) => [item.id, item]));
+  const excluded = new Set<string>([node.id]);
+  for (const candidate of state.nodes) {
+    if (candidate.id === node.id || !candidate.detour) continue;
+    const seen = new Set<string>();
+    let nextID: string | undefined = candidate.detour;
+    while (nextID && !seen.has(nextID)) {
+      if (nextID === node.id) {
+        excluded.add(candidate.id);
+        break;
+      }
+      seen.add(nextID);
+      nextID = byID.get(nextID)?.detour;
+    }
+  }
+  return excluded;
+}
+
+// Enabled nodes offered as detour targets, minus every id in `exclude` (the
+// node itself plus its cycle targets for the drawer, the selection for the
+// batch modal — the backend validates again either way).
+export function detourTargetOptions(state: StoreState, exclude: Set<string>): NodeInfo[] {
+  return state.nodes.filter((node) => node.enabled && !exclude.has(node.id));
 }
 
 export async function exportNodes(format: "csv" | "txt" | "json") {

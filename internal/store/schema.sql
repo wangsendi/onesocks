@@ -26,11 +26,13 @@ CREATE TABLE nodes (
     UNIQUE (subscription_id, name)
 );
 
--- Enable flags live beside the nodes table instead of in it: every subscription
--- refresh rebuilds the node rows, while the flag must survive them.
+-- Enable flags and detour targets live beside the nodes table instead of in
+-- it: every subscription refresh rebuilds the node rows, while these settings
+-- must survive them.
 CREATE TABLE node_settings (
-    node_id  TEXT PRIMARY KEY NOT NULL,
-    enabled  INTEGER NOT NULL DEFAULT 1
+    node_id   TEXT PRIMARY KEY NOT NULL,
+    enabled   INTEGER NOT NULL DEFAULT 1,
+    detour_id TEXT
 );
 
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;

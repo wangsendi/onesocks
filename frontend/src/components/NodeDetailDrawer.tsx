@@ -10,12 +10,12 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
 import type { MsgKey } from "../i18n";
-import { filteredNodes } from "../nodes";
+import { detourBroken, detourChainText, detourCycleTargets, filteredNodes } from "../nodes";
 import { probeNode } from "../probes";
 import { useStore } from "../store";
 import type { IPInfo, IPReport } from "../types";
 import { connectionValues, copyText, countryName, dateTime, ipReport, nodeName, probePending, scoreText, sourceName } from "../utils";
-import { LabeledField, MetricText, NodeMetricCell, ProtocolTag } from "./ui";
+import { DetourSelect, LabeledField, MetricText, NodeMetricCell, ProtocolTag } from "./ui";
 import type { MetricTone } from "./ui";
 
 const verdictKeys: Record<string, MsgKey> = {
@@ -157,12 +157,20 @@ export default function NodeDetailDrawer() {
   const hasNext = index >= 0 && index + 1 < filtered.length;
 
   const [hint, setHint] = useState<{ message: string; failed: boolean } | null>(null);
+  // The pending detour pick of the 前置 section; it resets with the node.
+  const [detourPick, setDetourPick] = useState("");
   const usernameRef = useRef<{ nativeElement: HTMLInputElement | null } | null>(null);
 
   // The copy hint belongs to one rendered node and clears on any change to it.
   useEffect(() => {
     setHint(null);
   }, [state.detailID, state.format]);
+
+  // So does an unapplied detour pick — keeping it across nodes would make the
+  // next 设置前置 hit a target chosen for the previous node.
+  useEffect(() => {
+    setDetourPick("");
+  }, [state.detailID]);
 
   // Stepping resets the scroll so a tall diagnostics panel on the previous node
   // doesn't land the next one mid-section.
@@ -192,6 +200,19 @@ export default function NodeDetailDrawer() {
   if (!node) {
     return <Drawer open={false} placement="right" width={520} mask={false} destroyOnHidden />;
   }
+
+  // Chained-proxy (前置) state of the open node: the display chain, whether the
+  // target is still usable, and the ids the picker must not offer (the node
+  // itself plus any candidate whose chain loops back here).
+  const chain = detourChainText(state, node);
+  const chainBroken = detourBroken(state, node);
+  const detourExclude = detourCycleTargets(state, node);
+  const applyDetour = async () => {
+    if (!detourPick) return;
+    const ok = await useStore.getState().setNodesDetour([node.id], detourPick);
+    if (ok) setDetourPick("");
+  };
+  const clearDetour = () => void useStore.getState().setNodesDetour([node.id], "");
 
   const latencyPending = probePending(state, node.id, "latency");
   const ipPending = probePending(state, node.id, "ip-check");
@@ -298,6 +319,19 @@ export default function NodeDetailDrawer() {
         <SummaryCell label={t("diag.ipTitle")}>
           <ExitIP ip={exitIP} pending={ipPending} />
         </SummaryCell>
+        {node.detour && (
+          <SummaryCell label={t("chain.title")}>
+            {chainBroken ? (
+              <Typography.Text type="warning" style={{ fontSize: 13 }}>
+                {t("chain.unavailableShort")}
+              </Typography.Text>
+            ) : (
+              <Typography.Text type="secondary" ellipsis={{ tooltip: t("chain.tooltip", { chain }) }} style={{ fontSize: 13, maxWidth: "100%" }}>
+                {chain}
+              </Typography.Text>
+            )}
+          </SummaryCell>
+        )}
       </Flex>
 
       <Section title={t("detail.tabConnection")}>
@@ -341,6 +375,35 @@ export default function NodeDetailDrawer() {
             {hint.message}
           </Typography.Text>
         )}
+      </Section>
+
+      <Section title={t("chain.title")}>
+        {node.detour ? (
+          <Flex align="center" justify="space-between" gap={8} style={{ minWidth: 0 }}>
+            {chainBroken ? (
+              <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                {t("chain.unavailable")}
+              </Typography.Text>
+            ) : (
+              <Typography.Text ellipsis={{ tooltip: t("chain.tooltip", { chain }) }} style={{ fontSize: 12, minWidth: 0 }}>
+                {chain}
+              </Typography.Text>
+            )}
+            <Button size="small" disabled={state.busy} onClick={clearDetour}>
+              {t("chain.clear")}
+            </Button>
+          </Flex>
+        ) : (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t("chain.none")}
+          </Typography.Text>
+        )}
+        <Flex align="center" gap={8} style={{ marginTop: node.detour ? 12 : 0 }}>
+          <DetourSelect state={state} exclude={detourExclude} value={detourPick} onChange={setDetourPick} />
+          <Button size="small" disabled={!detourPick || state.busy} onClick={() => void applyDetour()}>
+            {t("chain.set")}
+          </Button>
+        </Flex>
       </Section>
 
       <Section title={t("detail.tabDiagnostics")}>

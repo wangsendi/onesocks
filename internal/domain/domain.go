@@ -15,16 +15,20 @@ func NodeID(subscriptionID, name string) string {
 }
 
 type NodeInfo struct {
-	ID             string          `json:"id"`
-	Username       string          `json:"username"`
-	Name           string          `json:"name"`
-	Protocol       string          `json:"protocol"`
-	SubscriptionID string          `json:"subscription_id"`
-	Health         string          `json:"health"`
-	Enabled        bool            `json:"enabled"`
-	Outbound       json.RawMessage `json:"outbound"`
-	Latency        *LatencyResult  `json:"latency,omitempty"`
-	IPCheck        *IPCheckResult  `json:"ip_check,omitempty"`
+	ID             string `json:"id"`
+	Username       string `json:"username"`
+	Name           string `json:"name"`
+	Protocol       string `json:"protocol"`
+	SubscriptionID string `json:"subscription_id"`
+	Health         string `json:"health"`
+	Enabled        bool   `json:"enabled"`
+	// Detour is the target node's ID for chained nodes; it mirrors the stored
+	// setting even when the chain is currently broken (target deleted or
+	// disabled), so the UI can flag the broken link.
+	Detour   string          `json:"detour,omitempty"`
+	Outbound json.RawMessage `json:"outbound"`
+	Latency  *LatencyResult  `json:"latency,omitempty"`
+	IPCheck  *IPCheckResult  `json:"ip_check,omitempty"`
 }
 
 type LatencyResult struct {
