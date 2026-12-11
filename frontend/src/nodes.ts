@@ -89,9 +89,9 @@ export function detourBroken(state: StoreState, node: NodeInfo): boolean {
   return !target || !target.enabled;
 }
 
-// The full chain as display names, walking the detour map. Unresolvable ids
-// render as themselves and an already-visited id (a cyclic map) stops the walk,
-// so the join can never loop forever.
+// The chain in traffic order — relays first, this node (the exit) last — as
+// display names. Unresolvable ids render as themselves and an already-visited
+// id (a cyclic map) stops the walk, so the join can never loop forever.
 export function detourChainText(state: StoreState, node: NodeInfo): string {
   if (!node.detour) return "";
   const byID = new Map(state.nodes.map((item) => [item.id, item]));
@@ -105,7 +105,9 @@ export function detourChainText(state: StoreState, node: NodeInfo): string {
     seen.add(next.id);
     nextID = next.detour;
   }
-  return names.join(" → ");
+  // The walk collects relays outward from this node; traffic flows the other
+  // way, so the exit renders last.
+  return names.reverse().join(" → ");
 }
 
 // Node ids that must not become `node`'s detour target: their own detour chain
