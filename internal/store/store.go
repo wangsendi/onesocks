@@ -43,6 +43,7 @@ type State struct {
 type Diagnostics struct {
 	Latency *domain.LatencyResult
 	IPCheck *domain.IPCheckResult
+	Speed   *domain.SpeedResult
 }
 
 type Store struct {
@@ -93,9 +94,9 @@ func (s *Store) initialize() error {
 		return err
 	}
 	switch version {
-	case 6:
+	case 7:
 		return nil
-	case 0, 2, 3, 4, 5:
+	case 0, 2, 3, 4, 5, 6:
 	default:
 		return fmt.Errorf("unsupported database schema version: %d", version)
 	}
@@ -120,7 +121,7 @@ func (s *Store) initialize() error {
 			// Version 5 already has the node settings table; the detour
 			// column is the only addition.
 			statement += `ALTER TABLE node_settings ADD COLUMN detour_id TEXT;`
-		} else {
+		} else if version < 5 {
 			statement += `
 				CREATE TABLE IF NOT EXISTS node_settings (
 					node_id   TEXT PRIMARY KEY NOT NULL,
@@ -128,9 +129,12 @@ func (s *Store) initialize() error {
 					detour_id TEXT
 				);`
 		}
+		// Every layout before version 7 lacks the speed column; v6 needs
+		// only this addition.
+		statement += `ALTER TABLE nodes ADD COLUMN speed_json TEXT;`
 	}
 	statement += `
-		PRAGMA user_version = 6;`
+		PRAGMA user_version = 7;`
 	if _, err := tx.Exec(statement); err != nil {
 		return err
 	}
@@ -258,7 +262,7 @@ func putNodes(ctx context.Context, tx *sql.Tx, subscriptionID string, nodes []pa
 }
 
 func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, latency_json, ip_check_json FROM nodes WHERE latency_json IS NOT NULL OR ip_check_json IS NOT NULL")
+	rows, err := s.db.QueryContext(ctx, "SELECT id, latency_json, ip_check_json, speed_json FROM nodes WHERE latency_json IS NOT NULL OR ip_check_json IS NOT NULL OR speed_json IS NOT NULL")
 	if err != nil {
 		return nil, err
 	}
@@ -266,8 +270,8 @@ func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, er
 	results := make(map[string]Diagnostics)
 	for rows.Next() {
 		var id string
-		var latency, ipCheck sql.NullString
-		if err := rows.Scan(&id, &latency, &ipCheck); err != nil {
+		var latency, ipCheck, speed sql.NullString
+		if err := rows.Scan(&id, &latency, &ipCheck, &speed); err != nil {
 			return nil, err
 		}
 		var result Diagnostics
@@ -281,6 +285,11 @@ func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, er
 				return nil, fmt.Errorf("decode IP check for node %s: %w", id, err)
 			}
 		}
+		if speed.Valid {
+			if err := json.Unmarshal([]byte(speed.String), &result.Speed); err != nil {
+				return nil, fmt.Errorf("decode speed for node %s: %w", id, err)
+			}
+		}
 		results[id] = result
 	}
 	return results, rows.Err()
@@ -290,7 +299,7 @@ func (s *Store) LoadDiagnostics(ctx context.Context) (map[string]Diagnostics, er
 // node identity, written regardless of outbound changes; a missing node row
 // makes the update a no-op.
 func (s *Store) RecordProbe(ctx context.Context, id string, result Diagnostics) error {
-	var latency, ipCheck any
+	var latency, ipCheck, speed any
 	if result.Latency != nil {
 		data, err := json.Marshal(result.Latency)
 		if err != nil {
@@ -305,14 +314,22 @@ func (s *Store) RecordProbe(ctx context.Context, id string, result Diagnostics) 
 		}
 		ipCheck = string(data)
 	}
+	if result.Speed != nil {
+		data, err := json.Marshal(result.Speed)
+		if err != nil {
+			return err
+		}
+		speed = string(data)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET
-		latency_json = COALESCE(?, latency_json), ip_check_json = COALESCE(?, ip_check_json)
-		WHERE id = ?`, latency, ipCheck, id); err != nil {
+		latency_json = COALESCE(?, latency_json), ip_check_json = COALESCE(?, ip_check_json),
+		speed_json = COALESCE(?, speed_json)
+		WHERE id = ?`, latency, ipCheck, speed, id); err != nil {
 		return err
 	}
 	return tx.Commit()

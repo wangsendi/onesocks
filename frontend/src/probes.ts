@@ -3,15 +3,17 @@ import { t } from "./i18n";
 import { filteredNodes } from "./nodes";
 import { probeControllers, useStore } from "./store";
 import type { BatchJob } from "./store";
-import type { IPCheckResult, LatencyResult, NodeInfo, ProbeItem, ProbeKind } from "./types";
+import type { IPCheckResult, LatencyResult, NodeInfo, ProbeItem, ProbeKind, SpeedResult } from "./types";
 import { probeState } from "./utils";
 
-function fieldOf(kind: ProbeKind): "latency" | "ip_check" {
-  return kind === "latency" ? "latency" : "ip_check";
+type ProbeResult = LatencyResult | IPCheckResult | SpeedResult;
+
+function fieldOf(kind: ProbeKind): "latency" | "ip_check" | "speed" {
+  return kind === "latency" ? "latency" : kind === "ip-check" ? "ip_check" : "speed";
 }
 
-function resultField(node: NodeInfo, kind: ProbeKind): LatencyResult | IPCheckResult | null | undefined {
-  return kind === "latency" ? node.latency : node.ip_check;
+function resultField(node: NodeInfo, kind: ProbeKind): ProbeResult | null | undefined {
+  return kind === "latency" ? node.latency : kind === "ip-check" ? node.ip_check : node.speed;
 }
 
 // Returns false when the probe itself reported a failure; throws when the feed
@@ -25,6 +27,7 @@ function applyProbeResult(id: string, kind: ProbeKind, node?: NodeInfo): boolean
   if (node?.id !== id || !detail?.checked_at) throw new Error(t("probe.noResult"));
   if (!detail.error && kind === "ip-check" && !(detail as IPCheckResult).data?.ip_info?.ip) throw new Error(t("probe.noResult"));
   if (!detail.error && kind === "latency" && (detail as LatencyResult).milliseconds == null) throw new Error(t("probe.noResult"));
+  if (!detail.error && kind === "speed" && (detail as SpeedResult).mbps == null) throw new Error(t("probe.noResult"));
   const nodes = state.nodes.slice();
   nodes[index] = { ...nodes[index], [field]: detail };
   useStore.setState({ nodes });

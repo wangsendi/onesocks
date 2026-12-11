@@ -12,6 +12,7 @@ import (
 type nodeDiagnostics struct {
 	latency *domain.LatencyResult
 	ipCheck *domain.IPCheckResult
+	speed   *domain.SpeedResult
 	running map[string]bool
 }
 
@@ -51,6 +52,10 @@ func (m *Manager) nodeInfo(node domain.NodeInfo) domain.NodeInfo {
 		result.Data = append(json.RawMessage(nil), result.Data...)
 		node.IPCheck = &result
 	}
+	if state.speed != nil {
+		result := *state.speed
+		node.Speed = &result
+	}
 	return node
 }
 
@@ -76,12 +81,15 @@ func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, 
 	}
 	state.running[kind] = true
 	target := m.ipCheckURL
-	if kind == probe.KindLatency {
+	switch kind {
+	case probe.KindLatency:
 		target = m.latencyURL
+	case probe.KindSpeed:
+		target = m.speedURL
 	}
 	m.mu.Unlock()
 
-	latency, ipCheck, err := m.runProbe(ctx, id, kind, target)
+	latency, ipCheck, speed, err := m.runProbe(ctx, id, kind, target)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -92,12 +100,15 @@ func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, 
 	if m.diagnostics[id] == nil {
 		return domain.NodeInfo{}, coded("not_found", "node was removed during the probe")
 	}
-	if err := m.store.RecordProbe(m.ctx, id, store.Diagnostics{Latency: latency, IPCheck: ipCheck}); err != nil {
+	if err := m.store.RecordProbe(m.ctx, id, store.Diagnostics{Latency: latency, IPCheck: ipCheck, Speed: speed}); err != nil {
 		return domain.NodeInfo{}, coded("storage_failed", "could not persist node probe: "+err.Error())
 	}
-	if kind == probe.KindLatency {
+	switch kind {
+	case probe.KindLatency:
 		state.latency = latency
-	} else {
+	case probe.KindSpeed:
+		state.speed = speed
+	default:
 		state.ipCheck = ipCheck
 	}
 	for _, node := range m.active.nodes {
@@ -110,7 +121,7 @@ func (m *Manager) Probe(ctx context.Context, id, kind string) (domain.NodeInfo, 
 
 // runProbe ties the check to the service lifetime so closing the manager
 // cancels in-flight probes even when the caller's context outlives it.
-func (m *Manager) runProbe(ctx context.Context, id, kind, target string) (*domain.LatencyResult, *domain.IPCheckResult, error) {
+func (m *Manager) runProbe(ctx context.Context, id, kind, target string) (*domain.LatencyResult, *domain.IPCheckResult, *domain.SpeedResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(m.ctx, cancel)

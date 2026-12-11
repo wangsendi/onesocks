@@ -54,7 +54,9 @@ func run() error {
 		DrainTimeout:        5 * time.Minute,
 		ProbeLatencyTimeout: parseDuration(cfg.ProbeLatencyTimeout, 5*time.Second),
 		ProbeIPTimeout:      parseDuration(cfg.ProbeIPTimeout, 15*time.Second),
+		ProbeSpeedTimeout:   parseDuration(cfg.ProbeSpeedTimeout, 20*time.Second),
 		ProbeLatencyURL:     cfg.ProbeLatencyURL, ProbeIPURL: cfg.ProbeIPURL,
+		ProbeSpeedURL: cfg.ProbeSpeedURL,
 		Factory: func(ctx context.Context, nodes []engine.Node) (engine.Engine, error) {
 			return singbox.NewWithOptions(ctx, nodes, singbox.Options{OutboundInterface: cfg.OutboundInterface, NodeIPPreference: cfg.NodeIPPreference})
 		},

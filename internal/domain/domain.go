@@ -29,6 +29,7 @@ type NodeInfo struct {
 	Outbound json.RawMessage `json:"outbound"`
 	Latency  *LatencyResult  `json:"latency,omitempty"`
 	IPCheck  *IPCheckResult  `json:"ip_check,omitempty"`
+	Speed    *SpeedResult    `json:"speed,omitempty"`
 }
 
 type LatencyResult struct {
@@ -43,6 +44,17 @@ type IPCheckResult struct {
 	CheckedAt time.Time       `json:"checked_at"`
 	Data      json.RawMessage `json:"data,omitempty"`
 	Error     string          `json:"error,omitempty"`
+}
+
+// SpeedResult reports one download speed probe. Mbps and Seconds stay null
+// (never omitted) when the check failed, mirroring LatencyResult.Milliseconds;
+// Bytes is the count actually streamed before the cutoff or body end.
+type SpeedResult struct {
+	CheckedAt string `json:"checked_at"`
+	Mbps      any    `json:"mbps"`
+	Bytes     int64  `json:"bytes"`
+	Seconds   any    `json:"seconds"`
+	Error     string `json:"error,omitempty"`
 }
 
 type NodeList struct {

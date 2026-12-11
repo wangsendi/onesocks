@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"onesocks/internal/domain"
@@ -21,19 +22,23 @@ import (
 // Run executes one probe for nodeID through that node's own outbound, with
 // target as the probe URL. A returned error means the probe never ran (the
 // runtime could not be pinned); every reachable failure is node data on the
-// matching result instead, so callers can cache it like a verdict.
-func Run(ctx context.Context, runtime Runtime, nodeID, kind, target string, timeouts Timeouts) (*domain.LatencyResult, *domain.IPCheckResult, error) {
+// matching result instead, so callers can cache it like a verdict. Exactly
+// one of the results is non-nil, matching kind.
+func Run(ctx context.Context, runtime Runtime, nodeID, kind, target string, timeouts Timeouts) (*domain.LatencyResult, *domain.IPCheckResult, *domain.SpeedResult, error) {
 	if !ValidKind(kind) {
-		return nil, nil, &domain.Error{Code: "invalid_input", Message: "unknown node probe type"}
+		return nil, nil, nil, &domain.Error{Code: "invalid_input", Message: "unknown node probe type"}
 	}
 	lease, err := runtime.AcquireNode(ctx, nodeID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer lease.Close()
 	timeout := timeouts.IPCheck
-	if kind == KindLatency {
+	switch kind {
+	case KindLatency:
 		timeout = timeouts.Latency
+	case KindSpeed:
+		timeout = timeouts.Speed
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -49,10 +54,24 @@ func Run(ctx context.Context, runtime Runtime, nodeID, kind, target string, time
 	}
 	if kind == KindLatency {
 		result := checkLatency(ctx, client, target)
-		return &result, nil, nil
+		return &result, nil, nil, nil
+	}
+	if kind == KindSpeed {
+		result := checkSpeed(ctx, client, target, downloadWindow(timeout))
+		return nil, nil, &result, nil
 	}
 	result := checkIP(ctx, client, target)
-	return nil, &result, nil
+	return nil, &result, nil, nil
+}
+
+// downloadWindow clamps the speed download cutoff into the kind's budget so
+// the window always ends before the probe context does; the remaining budget
+// stays headroom for dialing and TLS through the node's tunnel.
+func downloadWindow(timeout time.Duration) time.Duration {
+	if half := timeout / 2; half < SpeedDownloadDuration {
+		return half
+	}
+	return SpeedDownloadDuration
 }
 
 func checkLatency(ctx context.Context, client *http.Client, target string) domain.LatencyResult {
@@ -147,6 +166,57 @@ func checkIP(ctx context.Context, client *http.Client, target string) (result do
 		if err := json.Unmarshal(result.Data, &data); err != nil || net.ParseIP(data.IPInfo.IP) == nil {
 			result.Error = "IP check response did not include a valid ip_info.ip"
 		}
+	}
+	return result
+}
+
+// checkSpeed downloads target through the node's client, counting every byte
+// streamed until the body ends or the download window elapses, and reports the
+// average megabits per second over the streaming phase. The window cutoff is
+// the planned stop, not a failure; only an unreachable or unreadable target
+// becomes node data, with Mbps and Seconds left unset.
+func checkSpeed(ctx context.Context, client *http.Client, target string, duration time.Duration) (result domain.SpeedResult) {
+	defer func() { result.CheckedAt = time.Now().UTC().Format(time.RFC3339Nano) }()
+	// The request runs on a context the probe budget bounds until headers
+	// arrive; the window timer below then ends the streaming phase, while the
+	// remaining budget stays headroom for dialing and TLS through the tunnel.
+	download, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(download, http.MethodGet, target, nil)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		result.Error = fmt.Sprintf("speed test returned HTTP %d", response.StatusCode)
+		if text := strings.TrimSpace(string(detail)); text != "" {
+			result.Error += ": " + text
+		}
+		return result
+	}
+	var cutoff atomic.Bool
+	timer := time.AfterFunc(duration, func() { cutoff.Store(true); cancel() })
+	defer timer.Stop()
+	start := time.Now()
+	total, copyErr := io.Copy(io.Discard, response.Body)
+	elapsed := time.Since(start)
+	result.Bytes = total
+	// The window timer is the planned cutoff; any other interruption (the
+	// probe budget expiring, caller cancellation, a broken tunnel) is data.
+	if copyErr != nil && !cutoff.Load() {
+		result.Error = copyErr.Error()
+		return result
+	}
+	if elapsed > 0 {
+		result.Seconds = elapsed.Seconds()
+		result.Mbps = float64(total) * 8 / elapsed.Seconds() / 1e6
 	}
 	return result
 }

@@ -74,6 +74,16 @@ export interface IPCheckResult {
   error?: string;
 }
 
+export interface SpeedResult {
+  checked_at: string;
+  // Backend contract: null (never omitted) when the check failed, mirroring
+  // milliseconds on LatencyResult.
+  mbps: number | null;
+  bytes?: number;
+  seconds?: number | null;
+  error?: string;
+}
+
 export interface NodeInfo {
   id: string;
   username: string;
@@ -91,6 +101,7 @@ export interface NodeInfo {
   detour?: string;
   latency?: LatencyResult | null;
   ip_check?: IPCheckResult | null;
+  speed?: SpeedResult | null;
 }
 
 interface SubscriptionTraffic {
@@ -132,4 +143,4 @@ export interface ProbeItem {
   error?: { code: string; message: string };
 }
 
-export type ProbeKind = "latency" | "ip-check";
+export type ProbeKind = "latency" | "ip-check" | "speed";

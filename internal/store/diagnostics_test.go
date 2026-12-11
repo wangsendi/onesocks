@@ -20,6 +20,7 @@ func testDiagnostics() Diagnostics {
 	return Diagnostics{
 		Latency: &domain.LatencyResult{CheckedAt: at, Milliseconds: &milliseconds, Reused: true},
 		IPCheck: &domain.IPCheckResult{CheckedAt: at, Data: json.RawMessage(`{"ip_info":{"ip":"203.0.113.8"},"mode":"fast","full":"retained"}`)},
+		Speed:   &domain.SpeedResult{CheckedAt: at.Format(time.RFC3339Nano), Mbps: 12.3, Bytes: 1536000, Seconds: 1.0},
 	}
 }
 
@@ -34,7 +35,7 @@ func TestSQLiteDiagnosticsSurviveReopenAndEquivalentRefresh(t *testing.T) {
 	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
 	want := testDiagnostics()
 	// Separate updates must retain the other diagnostic result.
-	for _, result := range []Diagnostics{{Latency: want.Latency}, {IPCheck: want.IPCheck}} {
+	for _, result := range []Diagnostics{{Latency: want.Latency}, {IPCheck: want.IPCheck}, {Speed: want.Speed}} {
 		if err := s.RecordProbe(ctx, id, result); err != nil {
 			t.Fatalf("RecordProbe: %v", err)
 		}
@@ -191,7 +192,8 @@ func TestSQLiteVersionThreeUpgradePreservesDiagnostics(t *testing.T) {
 	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`ALTER TABLE subscriptions DROP COLUMN traffic_json; PRAGMA user_version = 3;`); err != nil {
+	if _, err := s.db.Exec(`ALTER TABLE subscriptions DROP COLUMN traffic_json;
+		ALTER TABLE nodes DROP COLUMN speed_json; PRAGMA user_version = 3;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -199,13 +201,76 @@ func TestSQLiteVersionThreeUpgradePreservesDiagnostics(t *testing.T) {
 	}
 	s = openTestStore(t, path)
 	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
-	assertDiagnostics(t, s, map[string]Diagnostics{id: testDiagnostics()})
+	// The v3 layout never carried a speed result; the older two survive.
+	migrated := testDiagnostics()
+	migrated.Speed = nil
+	assertDiagnostics(t, s, map[string]Diagnostics{id: migrated})
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatalf("schema version=%d error=%v", version, err)
 	}
 	var traffic sql.NullString
 	if err := s.db.QueryRow("SELECT traffic_json FROM subscriptions WHERE id = ?", sub.ID).Scan(&traffic); err != nil || traffic.Valid {
 		t.Fatalf("migrated subscription traffic=%v error=%v", traffic, err)
 	}
+	if err := s.RecordProbe(context.Background(), id, testDiagnostics()); err != nil {
+		t.Fatalf("migrated database did not accept a speed result: %v", err)
+	}
+	assertDiagnostics(t, s, map[string]Diagnostics{id: testDiagnostics()})
+}
+
+// A node carrying only a speed result must still be loaded: the diagnostics
+// query selects on every result column, not just the older two.
+func TestSQLiteSpeedOnlyDiagnosticsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), Filename))
+	sub := testSubscription("s_speed", "Speed")
+	if err := s.Put(ctx, 1, sub); err != nil {
+		t.Fatal(err)
+	}
+	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
+	want := Diagnostics{Speed: testDiagnostics().Speed}
+	if err := s.RecordProbe(ctx, id, want); err != nil {
+		t.Fatal(err)
+	}
+	assertDiagnostics(t, s, map[string]Diagnostics{id: want})
+	// Recording another kind must not clear the stored speed result.
+	if err := s.RecordProbe(ctx, id, Diagnostics{Latency: testDiagnostics().Latency}); err != nil {
+		t.Fatal(err)
+	}
+	assertDiagnostics(t, s, map[string]Diagnostics{id: {Latency: testDiagnostics().Latency, Speed: want.Speed}})
+}
+
+func TestSQLiteVersionSixUpgradeAddsSpeedColumn(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), Filename)
+	s := openTestStore(t, path)
+	sub := testSubscription("s_existing", "Existing")
+	if err := s.Put(ctx, 7, sub); err != nil {
+		t.Fatal(err)
+	}
+	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
+	// A v6 database already carries latency and IP check results.
+	previous := testDiagnostics()
+	previous.Speed = nil
+	if err := s.RecordProbe(ctx, id, previous); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE nodes DROP COLUMN speed_json; PRAGMA user_version = 6;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, path)
+	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
+	assertDiagnostics(t, s, map[string]Diagnostics{id: previous})
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
+		t.Fatalf("schema version=%d error=%v", version, err)
+	}
+	if err := s.RecordProbe(ctx, id, testDiagnostics()); err != nil {
+		t.Fatalf("migrated database did not accept a speed result: %v", err)
+	}
+	assertDiagnostics(t, s, map[string]Diagnostics{id: testDiagnostics()})
 }

@@ -23,6 +23,7 @@ CREATE TABLE nodes (
     outbound_json    TEXT NOT NULL,
     latency_json     TEXT,
     ip_check_json    TEXT,
+    speed_json       TEXT,
     UNIQUE (subscription_id, name)
 );
 
@@ -35,4 +36,4 @@ CREATE TABLE node_settings (
     detour_id TEXT
 );
 
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;

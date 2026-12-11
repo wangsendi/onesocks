@@ -216,8 +216,10 @@ export default function NodeDetailDrawer() {
 
   const latencyPending = probePending(state, node.id, "latency");
   const ipPending = probePending(state, node.id, "ip-check");
+  const speedPending = probePending(state, node.id, "speed");
   const latency = node.latency;
   const check = node.ip_check;
+  const speed = node.speed;
   const report = ipReport(node);
   const data = check?.error ? null : (check?.data ?? null);
   const info: IPInfo = data?.ip_info || {};
@@ -230,6 +232,10 @@ export default function NodeDetailDrawer() {
   const health = node.health && node.health !== "unknown" ? node.health : "";
   const exitIP = info.ip || "";
   const password = state.socksPassword || state.config?.socks_password || "anything";
+  // Speed test tone follows the probe verdict conventions of the other cells:
+  // failure is danger, a measured rate is success, everything else stays muted.
+  const speedTone: MetricTone | undefined = speedPending ? "secondary" : speed?.error ? "danger" : speed?.mbps != null ? "success" : "secondary";
+  const speedText = speed?.mbps != null ? speed.mbps.toFixed(1) + " Mbps" : "—";
 
   let preview = "";
   let previewError = "";
@@ -414,6 +420,9 @@ export default function NodeDetailDrawer() {
           <Button type="primary" disabled={ipPending} onClick={() => void probeNode(node.id, "ip-check")}>
             {ipPending ? t("probe.running") : t("diag.ipCheck")}
           </Button>
+          <Button disabled={speedPending} onClick={() => void probeNode(node.id, "speed")}>
+            {speedPending ? t("probe.speedRunning") : t("probe.speed")}
+          </Button>
         </Space>
         <div style={{ marginTop: 8 }}>
           <ResultRow label={t("diag.ipTitle")}>
@@ -437,6 +446,16 @@ export default function NodeDetailDrawer() {
               {check?.checked_at ? dateTime(check.checked_at) : latency?.checked_at ? dateTime(latency.checked_at) : t("diag.untested")}
             </Typography.Text>
           </ResultRow>
+          <ResultRow label={t("diag.speed")}>
+            <MetricText tone={speedTone} title={speedPending ? undefined : speed?.error || undefined}>
+              {speedPending ? t("probe.speedRunning") : speedText}
+            </MetricText>
+          </ResultRow>
+          <ResultRow label={t("diag.speedCheckedAt")}>
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+              {speed?.checked_at ? dateTime(speed.checked_at) : t("diag.untested")}
+            </Typography.Text>
+          </ResultRow>
         </div>
         {check?.error && !ipPending && (
           <Typography.Text type="danger" role="status" style={{ display: "block", marginTop: 6, fontSize: 12, overflowWrap: "anywhere" }}>
@@ -446,6 +465,11 @@ export default function NodeDetailDrawer() {
         {latency?.error && !latencyPending && (
           <Typography.Text type="danger" role="status" style={{ display: "block", marginTop: 6, fontSize: 12, overflowWrap: "anywhere" }}>
             {latency.error}
+          </Typography.Text>
+        )}
+        {speed?.error && !speedPending && (
+          <Typography.Text type="danger" role="status" style={{ display: "block", marginTop: 6, fontSize: 12, overflowWrap: "anywhere" }}>
+            {speed.error}
           </Typography.Text>
         )}
         {data && (

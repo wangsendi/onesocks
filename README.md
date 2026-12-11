@@ -139,6 +139,8 @@ api_token: ""
 probe_concurrency: 16
 probe_latency_timeout: 5s
 probe_ip_timeout: 15s
+probe_speed_timeout: 20s
+probe_speed_url: ""
 probe_latency_url: ""
 probe_ip_url: ""
 outbound_interface: ""
@@ -157,6 +159,8 @@ node_ip_preference: auto
 | `probe_ip_timeout` | `15s` | Per-node time limit for one IP check |
 | `probe_latency_url` | Cloudflare `generate_204` | Target URL for latency probes; empty uses `https://cp.cloudflare.com/generate_204` |
 | `probe_ip_url` | iplogs check endpoint | Target URL for IP checks; empty uses `https://iplogs.com/v1/check` |
+| `probe_speed_timeout` | `20s` | Speed test budget (10s download window + connect headroom) |
+| `probe_speed_url` | Cloudflare __down endpoint | Download target for speed tests; empty uses `https://speed.cloudflare.com/__down?bytes=50000000` |
 | `outbound_interface` | empty | Bind outbound connections to an interface; empty uses system routing |
 | `node_ip_preference` | `auto` | Proxy server address preference: `auto`, `ipv4`, or `ipv6` |
 

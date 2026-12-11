@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -117,6 +118,50 @@ func TestBatchProbeLimitAndQueuedResults(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// The speed kind flows through the batch envelope unchanged; the frontend
+// parses node.speed from the same NDJSON stream as the other kinds.
+func TestBatchProbeStreamsSpeedKind(t *testing.T) {
+	service := &batchProbeService{fakeService: &fakeService{}, probe: func(_ context.Context, id, kind string) (domain.NodeInfo, error) {
+		if kind != "speed" {
+			return domain.NodeInfo{}, errors.New("wrong probe kind")
+		}
+		return domain.NodeInfo{ID: id, Speed: &domain.SpeedResult{CheckedAt: "2026-12-11T00:00:00Z", Mbps: 12.3, Bytes: 1536000, Seconds: 1.0}}, nil
+	}}
+	h := New(service, config.Config{ProbeConcurrency: 1})
+	w := httptest.NewRecorder()
+	done := startRequest(h, w, batchRequest(t, context.Background(), []string{"n_1"}, "speed"))
+	waitDone(t, done)
+	decoder := json.NewDecoder(w.Body)
+	var result probeResult
+	if err := decoder.Decode(&result); err != nil || result.ID != "n_1" || result.Error != nil || result.Node == nil || result.Node.Speed == nil || result.Node.Speed.Mbps != 12.3 || result.Node.Speed.Bytes != 1536000 {
+		t.Fatalf("streamed speed result = %+v, error = %v", result, err)
+	}
+	if err := decoder.Decode(new(probeResult)); err != io.EOF {
+		t.Fatalf("stream end: %v", err)
+	}
+}
+
+func TestBatchProbeRejectsUnknownKind(t *testing.T) {
+	h := New(&fakeService{}, config.Config{})
+	w := httptest.NewRecorder()
+	done := startRequest(h, w, batchRequest(t, context.Background(), []string{"n_1"}, "traceroute"))
+	waitDone(t, done)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_input") {
+		t.Fatalf("unknown kind accepted: status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// waitDone blocks for a request goroutine outside synctest bubbles, where the
+// immediate probe of requireDone would race the handler.
+func waitDone(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("request did not finish")
 	}
 }
 

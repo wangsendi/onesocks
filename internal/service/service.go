@@ -25,8 +25,10 @@ type Options struct {
 	FetchTimeout        time.Duration
 	ProbeLatencyTimeout time.Duration
 	ProbeIPTimeout      time.Duration
+	ProbeSpeedTimeout   time.Duration
 	ProbeLatencyURL     string
 	ProbeIPURL          string
+	ProbeSpeedURL       string
 	RefreshInterval     time.Duration
 	DrainTimeout        time.Duration
 	OutboundInterface   string
@@ -49,6 +51,7 @@ type Manager struct {
 	latencyURL    string
 	probeTimeouts probe.Timeouts
 	ipCheckURL    string
+	speedURL      string
 	generations   map[*generation]struct{}
 	closed        bool
 	updating      atomic.Bool
@@ -88,14 +91,20 @@ func New(ctx context.Context, options Options) (_ *Manager, err error) {
 	if options.ProbeIPTimeout > 0 {
 		probeTimeouts.IPCheck = options.ProbeIPTimeout
 	}
-	latencyURL, ipCheckURL := options.ProbeLatencyURL, options.ProbeIPURL
+	if options.ProbeSpeedTimeout > 0 {
+		probeTimeouts.Speed = options.ProbeSpeedTimeout
+	}
+	latencyURL, ipCheckURL, speedURL := options.ProbeLatencyURL, options.ProbeIPURL, options.ProbeSpeedURL
 	if latencyURL == "" {
 		latencyURL = probe.DefaultLatencyURL
 	}
 	if ipCheckURL == "" {
 		ipCheckURL = probe.DefaultIPCheckURL
 	}
-	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), refreshWake: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: latencyURL, ipCheckURL: ipCheckURL, probeTimeouts: probeTimeouts}
+	if speedURL == "" {
+		speedURL = probe.DefaultSpeedURL
+	}
+	m := &Manager{options: options, store: database, started: time.Now(), ctx: ctx, cancel: cancel, updates: make(chan struct{}, 1), refreshWake: make(chan struct{}, 1), generations: make(map[*generation]struct{}), latencyURL: latencyURL, ipCheckURL: ipCheckURL, speedURL: speedURL, probeTimeouts: probeTimeouts}
 	m.state, err = database.Load(ctx)
 	if err != nil {
 		return nil, err
@@ -120,7 +129,7 @@ func New(ctx context.Context, options Options) (_ *Manager, err error) {
 	m.reconcileDiagnostics(g.nodes)
 	for id, result := range diagnostics {
 		if state := m.diagnostics[id]; state != nil {
-			state.latency, state.ipCheck = result.Latency, result.IPCheck
+			state.latency, state.ipCheck, state.speed = result.Latency, result.IPCheck, result.Speed
 		}
 	}
 	m.track(g)

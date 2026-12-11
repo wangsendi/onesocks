@@ -265,7 +265,7 @@ func TestProbeResultsAndFailuresSurviveManagerRestart(t *testing.T) {
 	})
 	for i, node := range m.Nodes("").Items {
 		fail.Store(i == 1)
-		for _, kind := range []string{"latency", "ip-check"} {
+		for _, kind := range []string{"latency", "ip-check", "speed"} {
 			if _, err := m.Probe(context.Background(), node.ID, kind); err != nil {
 				t.Fatal(err)
 			}
@@ -371,5 +371,55 @@ func TestProbePersistenceFailureIsReturnedWithoutReplacingCache(t *testing.T) {
 	requireErrorCode(t, err, "storage_failed")
 	if !strings.Contains(err.Error(), "could not persist node probe") || !reflect.DeepEqual(before.IPCheck, m.Nodes("").Items[0].IPCheck) {
 		t.Fatalf("write failure was hidden or replaced in-memory result: %v", err)
+	}
+}
+
+// The speed probe shares the lease dialing of the other kinds and its result
+// is cached, persisted and restored like any diagnostic.
+func TestProbeSpeedDialsThroughTheLeaseAndPersistsAcrossRestart(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://proxy.fixture.invalid:9090")
+	const payload = 1 << 20
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("speed method=%s, want GET", r.Method)
+		}
+		_, _ = io.WriteString(w, strings.Repeat("x", payload))
+	}))
+	defer server.Close()
+	type dial struct{ id, network, address string }
+	dials := make(chan dial, 2)
+	m, _, _ := newProbeManager(t, func(ctx context.Context, id, network, address string) (net.Conn, error) {
+		dials <- dial{id, network, address}
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	})
+	m.speedURL = "http://speed.fixture.test/__down"
+	id := m.Nodes("").Items[0].ID
+	checked, err := m.Probe(context.Background(), id, "speed")
+	if err != nil || checked.Speed == nil || checked.Speed.Error != "" || checked.Speed.Bytes != payload || checked.Speed.Mbps == nil || checked.Speed.Seconds == nil || checked.Latency != nil || checked.IPCheck != nil {
+		t.Fatalf("speed=%+v error=%v", checked.Speed, err)
+	}
+	call := <-dials
+	if call.id != id || call.network != "tcp" || !strings.HasSuffix(call.address, ".fixture.test:80") {
+		t.Fatalf("dial bypassed selected lease: %+v", call)
+	}
+	assertProbeLeaseReleased(t, m)
+	if cached := m.Nodes("").Items[0].Speed; cached == nil || cached.Bytes != payload || cached.Mbps == nil {
+		t.Fatalf("speed result not attached to the node: %+v", cached)
+	}
+	stored, err := m.store.LoadDiagnostics(context.Background())
+	if err != nil || stored[id].Speed == nil || stored[id].Speed.Bytes != payload {
+		t.Fatalf("speed result not persisted: %+v error=%v", stored[id].Speed, err)
+	}
+	want := m.Nodes("")
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(context.Background(), m.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if got := restarted.Nodes(""); !reflect.DeepEqual(got, want) {
+		t.Fatal("speed diagnostics changed across restart")
 	}
 }

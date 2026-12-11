@@ -139,6 +139,8 @@ api_token: ""
 probe_concurrency: 16
 probe_latency_timeout: 5s
 probe_ip_timeout: 15s
+probe_speed_timeout: 20s
+probe_speed_url: ""
 probe_latency_url: ""
 probe_ip_url: ""
 outbound_interface: ""
@@ -157,6 +159,8 @@ node_ip_preference: auto
 | `probe_ip_timeout` | `15s` | 单次 IP 检测的节点侧限时 |
 | `probe_latency_url` | Cloudflare `generate_204` | 延迟检测目标 URL；留空使用 `https://cp.cloudflare.com/generate_204` |
 | `probe_ip_url` | iplogs 检测端点 | IP 检测目标 URL；留空使用 `https://iplogs.com/v1/check` |
+| `probe_speed_timeout` | `20s` | 测速总预算（10 秒下载窗口 + 连接余量） |
+| `probe_speed_url` | Cloudflare __down 端点 | 测速下载目标；留空使用 `https://speed.cloudflare.com/__down?bytes=50000000` |
 | `outbound_interface` | 空 | 出站网卡；留空使用系统路由 |
 | `node_ip_preference` | `auto` | 代理节点入口地址优先级：`auto`、`ipv4` 或 `ipv6` |
 

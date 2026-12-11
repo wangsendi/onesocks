@@ -63,7 +63,7 @@ func (h *handler) probeBatch(c *gin.Context) {
 		return
 	}
 	if !probe.ValidKind(input.Kind) {
-		writeError(c, http.StatusBadRequest, "invalid_input", "kind must be latency or ip-check")
+		writeError(c, http.StatusBadRequest, "invalid_input", "kind must be latency, ip-check or speed")
 		return
 	}
 

@@ -1,6 +1,6 @@
 import { intlLocale, t } from "./i18n";
 import type { StoreState } from "./store";
-import type { IPCheckResult, IPInfo, IPReport, LatencyResult, NodeInfo } from "./types";
+import type { IPCheckResult, IPInfo, IPReport, LatencyResult, NodeInfo, SpeedResult } from "./types";
 
 // Uptime renders as a running clock (00:00:00 style, hours uncapped) —
 // terser and unambiguous next to the service state pill.
@@ -76,7 +76,7 @@ export function nodeScore(node: NodeInfo): number | null {
   return typeof score === "number" ? score : null;
 }
 
-export function probeState(result?: LatencyResult | IPCheckResult | null): "success" | "failed" | "untested" {
+export function probeState(result?: LatencyResult | IPCheckResult | SpeedResult | null): "success" | "failed" | "untested" {
   return !result ? "untested" : result.error ? "failed" : "success";
 }
 

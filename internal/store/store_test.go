@@ -55,7 +55,7 @@ func TestSQLiteReopenPreservesSubscriptionsAndSettings(t *testing.T) {
 		"foreign_keys": 1,
 		"busy_timeout": 5000,
 		"synchronous":  2,
-		"user_version": 6,
+		"user_version": 7,
 	} {
 		var got int
 		if err := s.db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
@@ -252,7 +252,7 @@ func TestSQLiteVersionFourUpgradeCreatesNodeSettings(t *testing.T) {
 	if err := s.Put(ctx, 7, sub); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("DROP TABLE node_settings; PRAGMA user_version = 4;"); err != nil {
+	if _, err := s.db.Exec("DROP TABLE node_settings; ALTER TABLE nodes DROP COLUMN speed_json; PRAGMA user_version = 4;"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -261,7 +261,7 @@ func TestSQLiteVersionFourUpgradeCreatesNodeSettings(t *testing.T) {
 	s = openTestStore(t, path)
 	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatalf("schema version=%d error=%v", version, err)
 	}
 	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)
@@ -279,7 +279,8 @@ func TestSQLiteVersionFiveUpgradeAddsDetourColumn(t *testing.T) {
 	if err := s.Put(ctx, 7, sub); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`ALTER TABLE node_settings DROP COLUMN detour_id; PRAGMA user_version = 5;`); err != nil {
+	if _, err := s.db.Exec(`ALTER TABLE node_settings DROP COLUMN detour_id;
+		ALTER TABLE nodes DROP COLUMN speed_json; PRAGMA user_version = 5;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -288,7 +289,7 @@ func TestSQLiteVersionFiveUpgradeAddsDetourColumn(t *testing.T) {
 	s = openTestStore(t, path)
 	assertTestState(t, s, State{Generation: 7, Subscriptions: []Subscription{sub}})
 	var version int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatalf("schema version=%d error=%v", version, err)
 	}
 	id := domain.NodeID(sub.ID, sub.Nodes[0].Name)

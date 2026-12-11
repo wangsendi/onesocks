@@ -25,15 +25,17 @@ type Config struct {
 	ProbeConcurrency    int    `yaml:"probe_concurrency" json:"probe_concurrency"`
 	ProbeLatencyTimeout any    `yaml:"probe_latency_timeout" json:"probe_latency_timeout"`
 	ProbeIPTimeout      any    `yaml:"probe_ip_timeout" json:"probe_ip_timeout"`
+	ProbeSpeedTimeout   any    `yaml:"probe_speed_timeout" json:"probe_speed_timeout"`
 	ProbeLatencyURL     string `yaml:"probe_latency_url" json:"probe_latency_url"`
 	ProbeIPURL          string `yaml:"probe_ip_url" json:"probe_ip_url"`
+	ProbeSpeedURL       string `yaml:"probe_speed_url" json:"probe_speed_url"`
 }
 
 func Default() Config {
 	return Config{
 		SOCKSListen: "127.0.0.1:1080", APIListen: "127.0.0.1:8080", DataDir: "data",
 		ProbeConcurrency: DefaultProbeConcurrency, NodeIPPreference: "auto",
-		ProbeLatencyTimeout: "5s", ProbeIPTimeout: "15s",
+		ProbeLatencyTimeout: "5s", ProbeIPTimeout: "15s", ProbeSpeedTimeout: "20s",
 	}
 }
 

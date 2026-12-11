@@ -162,7 +162,7 @@ func TestConfigReturnsOriginalValuesWithAPIAuthentication(t *testing.T) {
 }
 
 func TestNodeProbeRoutesRequireAuthenticationAndReturnUpdatedNode(t *testing.T) {
-	for _, kind := range []string{"latency", "ip-check"} {
+	for _, kind := range []string{"latency", "ip-check", "speed"} {
 		f := &fakeService{}
 		h := New(f, config.Config{APIToken: "secret"})
 		path := "/api/nodes/n_selected/" + kind

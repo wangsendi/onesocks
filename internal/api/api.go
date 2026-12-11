@@ -82,6 +82,7 @@ func New(service Service, cfg config.Config) http.Handler {
 	router.POST("/api/subscriptions/:id/refresh", h.refresh)
 	router.POST("/api/nodes/:id/latency", h.probe("latency"))
 	router.POST("/api/nodes/:id/ip-check", h.probe("ip-check"))
+	router.POST("/api/nodes/:id/speed", h.probe("speed"))
 	return router
 }
 
